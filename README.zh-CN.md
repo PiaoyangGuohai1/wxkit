@@ -136,8 +136,10 @@ wxkit accounts
 # 6. 可选：从本机 WeWe-RSS 增量拉取近期文章入库
 wxkit sync --hours 168
 
-# 7. 环境自检与 MCP 配置片段输出
+# 7. 环境自检、一键升级与 MCP 配置片段输出
 wxkit doctor
+wxkit update --check
+wxkit update
 wxkit mcp-config --client orca
 ```
 
@@ -150,6 +152,18 @@ wxkit mcp-config --client orca
 | `wx_query_local` | 毫秒级检索本地微信公众号归档库（支持中英文混合、`OR` 语法及按公众号/日期过滤）。 |
 | `wx_list_accounts` | 列出本地已归档与已关注公众号及全文篇数、历史元数据篇数、最新发文日期。 |
 | `wx_sync` | 从本机运行中的 WeWe-RSS 实例增量拉取新文章并刷新本地 FTS5 索引。 |
+
+---
+
+## 一键升级
+
+单条命令检查远端更新或完成自升级（自动识别本地 Git 开发目录与 `uv tool` 安装模式，升级后自动执行 `wxkit doctor` 自检，绝不触碰 `~/.config/wxkit/` 与已归档文章）：
+
+```sh
+wxkit update --check          # 只读检查 GitHub 最新 Release（无 Release 时自动回退 commits/main）
+wxkit update                  # 干净源码仓执行 git pull --ff-only，打包安装执行 uv tool install --force
+wxkit update --ref v0.2.0     # 指定目标版本标签或分支
+```
 
 ---
 

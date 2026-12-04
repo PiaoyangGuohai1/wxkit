@@ -26,6 +26,7 @@ from .fetch import fetch_article
 from .mcp_server import TOOLS, serve_mcp_stdio
 from .search import search_wechat
 from .store import ArchiveStore
+from .updater import run_update
 
 
 def _emit_json(data: dict[str, Any]) -> None:
@@ -329,7 +330,9 @@ def _check_mcp_subprocess(env_overrides: dict[str, str]) -> dict[str, Any]:
         return {"ok": False, "error": str(exc)}
 
 
-def cmd_doctor(args: argparse.Namespace) -> int:
+def collect_doctor_report(args: argparse.Namespace | None = None) -> dict[str, Any]:
+    """Collect non-destructive health diagnostics without creating or modifying user files."""
+    ns = args if args is not None else argparse.Namespace()
     py_ok = sys.version_info >= (3, 12)
     py_check = {
         "ok": py_ok,
@@ -340,7 +343,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     }
 
     raw_cfg_path = (
-        getattr(args, "config", None)
+        getattr(ns, "config", None)
         or os.environ.get("WXKIT_CONFIG")
         or str(default_config_path())
     )
@@ -349,7 +352,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     cfg_error = ""
     cfg: WxkitConfig | None = None
     try:
-        cfg = _cfg_from_args(args)
+        cfg = _cfg_from_args(ns)
     except (tomllib.TOMLDecodeError, OSError) as exc:
         cfg_parse_ok = False
         cfg_error = str(exc)
@@ -394,7 +397,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         for c in (py_check, cfg_check, archive_check, fts_check, mcp_check)
     )
 
-    report = {
+    return {
         "ok": overall_ok,
         "checks": {
             "python": py_check,
@@ -404,6 +407,17 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             "mcp_server": mcp_check,
         },
     }
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    report = collect_doctor_report(args)
+    overall_ok = bool(report["ok"])
+    checks = report["checks"]
+    py_check = checks["python"]
+    cfg_check = checks["config"]
+    archive_check = checks["archive"]
+    fts_check = checks["sqlite_fts5"]
+    mcp_check = checks["mcp_server"]
 
     if args.json:
         _emit_json(report)
@@ -418,19 +432,101 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     if not cfg_check["ok"]:
         cfg_note = f"parse error: {cfg_check.get('error')}"
     print(f"  {_tag(cfg_check['ok'])} Config: {cfg_check['config_path']} ({cfg_note})")
-    if cfg is not None:
-        print(f"  {_tag(archive_check['ok'])} Archive dir: {cfg.archive_dir} ({archive_check['detail']})")
+    if cfg_check["ok"] and "archive_dir" in archive_check:
+        print(f"  {_tag(archive_check['ok'])} Archive dir: {archive_check['archive_dir']} ({archive_check['detail']})")
         db_note = (
             f"WAL={fts_check['journal_mode']}, articles={fts_check['total_articles']}, accounts={fts_check['accounts_count']}"
-            if fts_check["db_exists"]
+            if fts_check.get("db_exists")
             else "FTS5 compiled & ready (DB will initialize on `wxkit init` or first save)"
         )
-        print(f"  {_tag(fts_check['ok'])} SQLite FTS5: {cfg.db_path} ({db_note})")
+        print(f"  {_tag(fts_check['ok'])} SQLite FTS5: {fts_check['db_path']} ({db_note})")
     print(
         f"  {_tag(mcp_check['ok'])} MCP stdio server: "
         + (f"{len(mcp_check.get('tools', []))} tools ready" if mcp_check["ok"] else str(mcp_check.get("error")))
     )
     return 0 if overall_ok else 1
+
+
+def cmd_update(args: argparse.Namespace) -> int:
+    res = run_update(
+        check_only=bool(args.check),
+        ref=args.ref,
+        no_post=bool(args.no_post),
+        doctor_runner=lambda: collect_doctor_report(args),
+    )
+    if args.json:
+        _emit_json(res)
+        return 0 if res.get("ok") else 1
+
+    if not res.get("ok") and not res.get("update_ok"):
+        print(f"[ERR] {res.get('error')}", file=sys.stderr)
+        for dirty_line in res.get("dirty_files") or []:
+            print(f"  {dirty_line}", file=sys.stderr)
+        if res.get("fallback_commands"):
+            print("Fallback commands:", file=sys.stderr)
+            for fb in res["fallback_commands"]:
+                print(f"  {fb}", file=sys.stderr)
+        return 1
+
+    mode = res.get("install_mode", "unknown")
+    if res.get("check_only"):
+        inst_ver = res.get("installed_version", __version__)
+        if res.get("remote_source") == "github_release":
+            tag = res.get("latest_tag") or res.get("latest_version") or "unknown"
+            if res.get("update_available"):
+                print(f"wxkit update check ({mode}): update available (installed v{inst_ver} -> latest {tag})")
+                print(f"  Release: {res.get('release_url')}")
+                print("  Run `wxkit update` to upgrade.")
+            else:
+                print(f"wxkit update check ({mode}): already up to date (v{inst_ver}, latest {tag})")
+        else:
+            rem_short = (res.get("remote_commit") or "")[:7] or "unknown"
+            loc_short = (res.get("local_head") or "")[:7]
+            branch_label = res.get("ref") or "main"
+            if res.get("update_available") is True:
+                print(
+                    f"wxkit update check ({mode}): update available "
+                    f"(local {loc_short or inst_ver} -> remote {branch_label}@{rem_short})"
+                )
+                print("  Run `wxkit update` to upgrade.")
+            elif res.get("up_to_date") is True:
+                print(f"wxkit update check ({mode}): already up to date at {branch_label}@{rem_short} (v{inst_ver})")
+            else:
+                print(
+                    f"wxkit update check ({mode}): installed v{inst_ver}; "
+                    f"latest {branch_label} commit is {rem_short} (run `wxkit update` to install latest commit)"
+                )
+        return 0
+
+    action = res.get("action")
+    if action == "git_pull_ff_only":
+        before_short = (res.get("before_head") or "")[:7]
+        after_short = (res.get("after_head") or "")[:7]
+        if res.get("updated"):
+            detail = f" ({before_short} -> {after_short})" if (before_short and after_short) else ""
+            print(f"[OK] Updated editable checkout via `git pull --ff-only`{detail}")
+        else:
+            detail = f" ({after_short})" if after_short else ""
+            print(f"[OK] Editable checkout already up to date{detail}")
+    elif action == "git_fetch_tags":
+        print(f"[OK] Fetched latest tags and refs from origin ({res.get('source_dir')})")
+        if res.get("guidance"):
+            print(f"[INFO] {res['guidance']}")
+    elif action == "uv_tool_install":
+        print(f"[OK] Updated packaged install via `uv tool install --force {res.get('target')}`")
+
+    if res.get("post_update_ran"):
+        if res.get("doctor_ok"):
+            print("[OK] Post-update `wxkit doctor` check passed.")
+        else:
+            print(
+                "[ERR] Post-update `wxkit doctor` check reported failures (run `wxkit doctor` for details).",
+                file=sys.stderr,
+            )
+        if res.get("orca_hint"):
+            print(f"[HINT] Orca CLI detected — to update the Orca plugin too, run: {res['orca_hint']}")
+
+    return 0 if res.get("ok") else 1
 
 
 def _is_safe_removable_dir(path: Path) -> bool:
@@ -601,6 +697,29 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_doc.add_argument("--json", action="store_true", help="Output structured JSON.")
 
+    p_upd = sub.add_parser(
+        "update",
+        parents=[sub_parent],
+        help="Self-update wxkit from GitHub (git pull --ff-only for editable checkout, or uv tool install --force).",
+    )
+    p_upd.add_argument(
+        "--check",
+        action="store_true",
+        help="Query GitHub for the latest release/commit and compare against local version/HEAD without modifying anything.",
+    )
+    p_upd.add_argument(
+        "--ref",
+        default=None,
+        metavar="<tag|branch>",
+        help="Target Git tag or branch (e.g. v0.2.0 or main).",
+    )
+    p_upd.add_argument(
+        "--no-post",
+        action="store_true",
+        help="Skip post-update `wxkit doctor` check and Orca plugin update hint.",
+    )
+    p_upd.add_argument("--json", action="store_true", help="Output structured JSON.")
+
     p_uninst = sub.add_parser(
         "uninstall",
         parents=[sub_parent],
@@ -689,6 +808,7 @@ def main(argv: list[str] | None = None) -> int:
         "init": cmd_init,
         "mcp-config": cmd_mcp_config,
         "doctor": cmd_doctor,
+        "update": cmd_update,
         "uninstall": cmd_uninstall,
         "search": cmd_search,
         "fetch": cmd_fetch,

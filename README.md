@@ -136,8 +136,10 @@ wxkit accounts
 # Optional: pull recent full-text articles from a local WeWe-RSS instance
 wxkit sync --hours 168
 
-# Health diagnostics & MCP config helpers
+# Health diagnostics, self-update & MCP config helpers
 wxkit doctor
+wxkit update --check
+wxkit update
 wxkit mcp-config --client orca
 ```
 
@@ -150,6 +152,18 @@ wxkit mcp-config --client orca
 | `wx_query_local` | Millisecond CJK/English SQLite FTS5 search over local archive with `account`, `since`, and `limit` filters. |
 | `wx_list_accounts` | List archived and followed Official Accounts with Markdown counts, metadata counts, and latest publish dates. |
 | `wx_sync` | Incrementally pull recent articles from a local WeWe-RSS Atom/RSS feed and refresh FTS5. |
+
+---
+
+## Updating
+
+Check for upstream releases/commits or self-update in one command (auto-detects editable Git checkouts vs `uv tool` installs, runs `wxkit doctor`, and never touches `~/.config/wxkit/` or your `archive_dir`):
+
+```sh
+wxkit update --check          # read-only check against GitHub releases/latest (fallback commits/main)
+wxkit update                  # git pull --ff-only (clean checkout) or uv tool install --force
+wxkit update --ref v0.2.0     # install or fetch a specific tag or branch
+```
 
 ---
 

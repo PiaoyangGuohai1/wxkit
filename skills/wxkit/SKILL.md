@@ -28,9 +28,11 @@ Use the `wxkit` CLI directly in the shell (`--json` for structured output) inste
    wxkit search "空间转录组" --web --limit 10 --json
    ```
 
-4. **Diagnostics & maintenance (`doctor` / `index` / `sync`)**:
+4. **Diagnostics, updates & maintenance (`doctor` / `update` / `index` / `sync`)**:
    ```sh
    wxkit doctor --json          # check Python, config.toml, archive r/w, WAL+FTS5 stats
+   wxkit update --check --json  # check GitHub for newer releases/commits (read-only)
+   wxkit update                 # self-update (git pull --ff-only or uv tool install --force) + doctor
    wxkit index --json           # incremental mtime/size scan after manual edits in content/
    wxkit sync --hours 168       # optional: pull recent entries from local WeWe-RSS
    ```
