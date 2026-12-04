@@ -2,7 +2,17 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-WeChat Official Account (`微信公众号`) web search, clean YAML-frontmatter Markdown archiver, and local WAL-backed CJK SQLite FTS5 full-text search — built entirely on the **Python 3.12+ standard library** (`dependencies = []`), designed around the **Lean CLI + Thin Skill** pattern (`skills/wxkit/SKILL.md`, near-zero context overhead for coding agents) with an **optional stdio MCP server & Native Orca Plugin** for GUI or shell-less clients.
+WeChat Official Account (`微信公众号`) web search, clean YAML-frontmatter Markdown archiver, and unified local WAL-backed CJK SQLite FTS5 full-text search — built entirely on the **Python 3.12+ standard library** (`dependencies = []`), designed around the **Lean CLI + Thin Skill** pattern (`skills/wxkit/SKILL.md`, near-zero context overhead for coding agents) with an **optional stdio MCP server & Native Orca Plugin** for GUI or shell-less clients.
+
+## Platform × Prerequisites
+
+| Platform | Supported Capabilities | Prerequisites |
+|---|---|---|
+| **macOS** (`arm64` / `x86_64`) | Full `wxkit` CLI, Thin Skill, MCP server, Orca Plugin, `--save --images`, optional WeWe-RSS sync; pairs with `xhskit` (`xhskit ocr` Apple Vision OCR) and `wxshare` / `wxclaw` | **Python 3.12+** stdlib (`dependencies = []`); `uv` recommended (`pipx` / `venv` ok) |
+| **Linux** (`x86_64` / `arm64`) | Full `wxkit` CLI, Thin Skill, MCP server, `--save --images`, optional WeWe-RSS sync; pairs with `wxclaw` | **Python 3.12+** stdlib (`sqlite3` compiled with FTS5, standard on Debian/Ubuntu/Fedora/`uv python`) |
+| **Windows / WSL2** | `wxkit` CLI, Thin Skill, MCP server, `--save --images`, optional WeWe-RSS sync (WSL2 recommended for POSIX agent shells) | **Python 3.12+** stdlib |
+
+> Looking for Xiaohongshu slide OCR, desktop WeChat merged-chat forwarding, or mobile WeChat ClawBot bridging? Jump to **[Which Tool Should I Install? (4-Tool Companion Matrix)](#which-tool-should-i-install-4-tool-companion-matrix)** — `wxkit` is the cross-platform entry point.
 
 ---
 
@@ -10,9 +20,9 @@ WeChat Official Account (`微信公众号`) web search, clean YAML-frontmatter M
 
 WeChat Official Accounts host a huge share of Chinese deep-dive technical posts, industry reports, and research notes, yet searching and archiving them for local knowledge bases or AI agents is painful. `wxkit` solves the full loop with zero external Python dependencies:
 
-1. **Full-Web WeChat Search (`wxkit search` / `wx_search`)**: Queries Sogou WeChat vertical search first (`weixin.sogou.com`), and if an anti-bot or CAPTCHA gate appears, **never attempts to solve or bypass it** — instead immediately short-circuiting (`captcha_blocked: true`) and falling back to `site:mp.weixin.qq.com` web search without retry loops.
-2. **Clean Markdown Archiver (`wxkit fetch` / `wx_fetch`)**: Fetches any `mp.weixin.qq.com` article over a persistent keep-alive HTTP session, strips scripts/ads/hidden nodes/PUA highlight codepoints, follows account migration links (`transferTargetLink`), and outputs clean Markdown with YAML frontmatter (`title`, `account`, `date`, `url`, `fetched_at`). Passing `--save` writes `<archive_dir>/content/<account>/<YYYY-MM-DD>-<title>.md` and performs an **O(1) atomic single-article FTS5 upsert** in milliseconds.
-3. **Exact Chinese + English SQLite FTS5 Search (`wxkit query` / `wx_query_local`)**: Segments CJK characters into positional FTS5 `unicode61` phrases (`存储芯片` -> `"存 储 芯 片"`) alongside ASCII prefix tokens (`DDR5` -> `"ddr5"*`), enabling accurate 1-character, 2-character, and multi-character Chinese substring queries, mixed CJK/English queries, and `OR` boolean filters with `WAL` concurrency and `mtime`/`size` incremental indexing.
+1. **Full-Web WeChat Search (`wxkit search` / `wx_search`)**: Queries Sogou WeChat vertical search first (`weixin.sogou.com`), tags every hit with `"permanent": true|false` so agents know whether a link is a permanent `mp.weixin.qq.com` URL or a temporary Sogou redirect, and if an anti-bot or CAPTCHA gate appears, **never attempts to solve or bypass it** — immediately short-circuiting (`captcha_blocked: true`) and falling back to `site:mp.weixin.qq.com` web search without retry loops.
+2. **Clean Markdown & Optional Image Archiver (`wxkit fetch` / `wx_fetch`)**: Fetches any `mp.weixin.qq.com` article over a persistent keep-alive HTTP session, strips scripts/ads/hidden nodes/PUA highlight codepoints, follows account migration links (`transferTargetLink`), preserves `<img>` tags (`data-src` / `src`) as clean `![](<img_url>)` placeholders by default, and outputs YAML-frontmatter Markdown (`title`, `account`, `date`, `url`, `fetched_at`). Passing `--save` writes `<archive_dir>/content/<account>/<YYYY-MM-DD>-<title>.md` with an **O(1) atomic single-article FTS5 upsert**; adding `--images` downloads article images to `<collection_dir>/_assets/<slug_or_id>/img_XX.<ext>` and rewrites links to `./_assets/...` (without bundling OCR — pair with `xhskit ocr` on macOS when image OCR is needed).
+3. **Unified Chinese + English SQLite FTS5 Search (`wxkit query` / `wx_query_local`)**: Segments CJK characters into positional FTS5 `unicode61` phrases (`存储芯片` -> `"存 储 芯 片"`) alongside ASCII prefix tokens (`DDR5` -> `"ddr5"*`), enabling accurate 1-character, 2-character, and multi-character Chinese substring queries, mixed CJK/English queries, and `OR` boolean filters with `WAL` concurrency and `mtime`/`size` incremental indexing — across both WeChat articles and any other Markdown collections under `<archive_dir>/content/` (such as Xiaohongshu notes archived by [`xhskit`](https://github.com/PiaoyangGuohai1/xhskit)).
 4. **Optional Local WeWe-RSS Integration (`wxkit sync` / `wx_sync`)**: Pulls recent full-text entries from a self-hosted local [WeWe-RSS](https://github.com/cooderl/wewe-rss) Atom/RSS feed and optionally indexes historical `wewe-rss.db` metadata strictly in SQLite read-only mode (`?mode=ro`).
 5. **Lean CLI + Thin Skill First (Optional MCP & Orca Plugin)**: Coding agents (`Claude Code`, `Codex`, `Orca`, `Antigravity`) work best with **`wxkit` CLI + [`skills/wxkit/SKILL.md`](skills/wxkit/SKILL.md)** — zero always-on MCP schema bloat in every turn. For shell-less GUI clients or users who prefer 1-click MCP mounting, `wxkit mcp` and `orca-plugin.json` remain built in as an optional add-on.
 
@@ -118,9 +128,10 @@ Saved articles land cleanly in `~/Documents/ObsidianVault/WeChat/content/<accoun
 wxkit search "single-cell transcriptomics" --limit 10
 wxkit search "HBM memory" --web --json
 
-# Fetch an article as clean Markdown (add --save to archive & atomically index)
+# Fetch an article as clean Markdown (add --save to archive & index; add --images to save local _assets/)
 wxkit fetch "https://mp.weixin.qq.com/s/..."
 wxkit fetch "https://mp.weixin.qq.com/s/..." --save
+wxkit fetch "https://mp.weixin.qq.com/s/..." --save --images
 
 # Search your local archive (Chinese substrings, English prefixes, OR boolean)
 wxkit query "单细胞 OR Visium" --since 2026-01-01 --limit 20
@@ -147,10 +158,10 @@ wxkit mcp-config --client orca
 
 | Tool | Description |
 |---|---|
-| `wx_search` | Full-web WeChat Official Account search (Sogou vertical + clean `site:mp.weixin.qq.com` fallback on CAPTCHA). |
-| `wx_fetch` | Convert a `mp.weixin.qq.com` URL to clean YAML-frontmatter Markdown; `save=true` archives & atomically upserts into FTS5. |
-| `wx_query_local` | Millisecond CJK/English SQLite FTS5 search over local archive with `account`, `since`, and `limit` filters. |
-| `wx_list_accounts` | List archived and followed Official Accounts with Markdown counts, metadata counts, and latest publish dates. |
+| `wx_search` | Full-web WeChat Official Account search (Sogou vertical + clean `site:mp.weixin.qq.com` fallback on CAPTCHA; includes `permanent` URL flag). |
+| `wx_fetch` | Convert a `mp.weixin.qq.com` URL to clean YAML-frontmatter Markdown preserving `<img>` links; `save=true` archives & upserts into FTS5 (`download_images=true` saves local `_assets/`). |
+| `wx_query_local` | Millisecond CJK/English SQLite FTS5 search across WeChat articles and other `content/` Markdown collections (e.g. `xhskit`) with `account`, `since`, and `limit` filters. |
+| `wx_list_accounts` | List archived/followed Official Accounts and `content/` collections with Markdown counts, metadata counts, and latest publish dates. |
 | `wx_sync` | Incrementally pull recent articles from a local WeWe-RSS Atom/RSS feed and refresh FTS5. |
 
 ---
@@ -189,10 +200,16 @@ uv tool uninstall wxkit
 
 ---
 
-## Sibling Tools (WeChat × Local AI Workflow)
+## Which Tool Should I Install? (4-Tool Companion Matrix)
 
-- **[`wxclaw`](https://github.com/PiaoyangGuohai1/wxclaw)** — Thin, zero-LLM 1:1 WeChat ClawBot (official Tencent iLink API) ↔ Orca multi-bot bridge for mobile chat, voice, attachments, and `Needs you` approvals.
-- **[`wxshare`](https://github.com/PiaoyangGuohai1/wxshare)** — Native macOS Share Extension that forwards desktop WeChat articles, merged chat records, and files straight into your local AI inbox.
+Each tool in the local Chinese social/knowledge × AI agent suite stays small, single-purpose, and independently installable. **Start with `wxkit`** as the zero-dependency, cross-platform foundation, then add only the macOS or mobile bridges you actually need:
+
+| Tool | Primary Job | Platform & Prerequisites | Install When You Want To… |
+|---|---|---|---|
+| **[`wxkit`](https://github.com/PiaoyangGuohai1/wxkit)** *(entry point)* | WeChat Official Account (`mp.weixin.qq.com`) web search, clean Markdown + optional `_assets/` image archiver, and unified local CJK SQLite FTS5 search over `content/` | **macOS / Linux / WSL** · Python 3.12+ stdlib only (`dependencies = []`) | Search, fetch, archive, and FTS-query WeChat articles (plus any shared `content/` Markdown collections) from any coding agent or terminal. |
+| **[`xhskit`](https://github.com/PiaoyangGuohai1/xhskit)** | Xiaohongshu (`小红书`, `xhslink.com` / `xiaohongshu.com`) share-link archiver + native macOS Apple Vision slide/long-image OCR (`xhskit ocr`) | **macOS** · Python 3.12+ + Xcode Command Line Tools (`VNRecognizeTextRequest`) | Archive Xiaohongshu slide/card notes into the shared `content/` FTS5 library, **or** run local Chinese/English OCR (`xhskit ocr ./_assets/<id>`) on images downloaded by `wxkit fetch --save --images`. |
+| **[`wxshare`](https://github.com/PiaoyangGuohai1/wxshare)** | Native macOS Share Extension (`com.apple.share-services`) + zip-slip-safe unpacker for desktop WeChat merged chat histories (`合并转发`), links, and files | **macOS** · WeChat for Mac + Xcode Command Line Tools + Orca + Python 3.12+ | Forward desktop WeChat multi-selected group chats, cards, and files into local Orca bots in one click with strict `UNTRUSTED DATA` isolation. |
+| **[`wxclaw`](https://github.com/PiaoyangGuohai1/wxclaw)** | Zero-LLM 1:1 mobile WeChat ClawBot (official Tencent iLink Bot API) ↔ Orca multi-bot bridge with voice, attachments, `Needs you` sync, and WYSIWYS approval cards | **macOS / Linux** · Python 3.12+ + Orca + WeChat iLink ClawBot | Chat with, trigger, and approve your local Orca bots remotely from WeChat on your phone without exposing public ports. |
 
 ## Development & Verification
 

@@ -18,6 +18,23 @@ CN_TZ = timezone(timedelta(hours=8))
 _PUA_RE = re.compile(r"[\ue400-\ue4ff\u200b\u200c\u200d\ufeff]")
 _UNSAFE_FILENAME_RE = re.compile(r'[\\/:*?"<>|\n\r\t]+')
 _DIV_TAG_RE = re.compile(r"<(/?)div\b[^>]*>", re.IGNORECASE)
+_TINY_DIM_RE = re.compile(r"^\s*(\d+)(?:px)?\s*$", re.IGNORECASE)
+_TINY_STYLE_DIM_RE = re.compile(
+    r"(?:^|;)\s*(?:width|height)\s*:\s*([0-4])(?:px)?\s*(?:!important)?\s*(?:;|$)",
+    re.IGNORECASE,
+)
+_MD_IMAGE_RE = re.compile(r"!\[([^\]]*)\]\((https?://[^\s)]+)\)")
+
+_TRACKING_IMG_MARKERS = (
+    "spacer.gif",
+    "blank.gif",
+    "pixel.gif",
+    "clear.gif",
+    "1x1.gif",
+    "1x1.png",
+    "/hm.gif",
+    "/beacon",
+)
 
 _BODY_END_MARKERS = (
     'id="js_tags"',
@@ -98,6 +115,97 @@ def canonical_wechat_id(url: str, fallback_key: str = "") -> str:
     return f"url:{u}"
 
 
+def article_asset_slug(url: str, *, date: str = "", title: str = "") -> str:
+    """Compute a filesystem- and Markdown-safe `<slug_or_id>` directory name under `_assets/`."""
+    u = clean_wechat_url(url)
+    if u:
+        parsed = urllib.parse.urlsplit(u)
+        if (parsed.hostname or "").lower() == "mp.weixin.qq.com":
+            m = re.match(r"^/s/([A-Za-z0-9_-]+)$", parsed.path)
+            if m:
+                return m.group(1)[:64]
+            qs = urllib.parse.parse_qs(parsed.query)
+            sn = (qs.get("sn") or [""])[0].strip()
+            if sn and re.match(r"^[A-Za-z0-9_-]+$", sn):
+                return sn[:64]
+
+    raw_slug = f"{format_cn_date(date)}-{safe_filename(title, max_len=48)}".strip("-")
+    slug = re.sub(r"[^\w\u4e00-\u9fff-]+", "_", raw_slug).strip("._-")
+    return slug[:64] or "article"
+
+
+def _extract_img_url(attr_map: dict[str, str]) -> str:
+    """Extract a clean HTTP(S) image URL from `<img>` (`data-src` first, then `src`), skipping tracking/empty URLs."""
+    for dim_key in ("width", "height", "data-w"):
+        m_dim = _TINY_DIM_RE.match(attr_map.get(dim_key, ""))
+        if m_dim and int(m_dim.group(1)) <= 4:
+            return ""
+
+    if _TINY_STYLE_DIM_RE.search(attr_map.get("style", "")):
+        return ""
+
+    for attr_name in ("data-src", "src"):
+        raw = (attr_map.get(attr_name) or "").strip()
+        if not raw:
+            continue
+        u = clean_wechat_url(raw)
+        if u.startswith("http://mmbiz.qpic.cn/"):
+            u = "https://" + u[len("http://") :]
+        if not u.startswith(("http://", "https://")):
+            continue
+        parsed = urllib.parse.urlsplit(u)
+        if not parsed.netloc:
+            continue
+        low_target = f"{parsed.path}?{parsed.query}".lower()
+        if any(mk in low_target for mk in _TRACKING_IMG_MARKERS):
+            continue
+        return u.replace(" ", "%20").replace("(", "%28").replace(")", "%29")
+
+    return ""
+
+
+def extract_markdown_image_urls(markdown_body: str) -> list[str]:
+    """Return unique HTTP(S) image URLs in order of appearance outside fenced code blocks."""
+    urls: list[str] = []
+    seen: set[str] = set()
+    in_fence = False
+    for line in (markdown_body or "").splitlines():
+        if line.strip().startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        for m in _MD_IMAGE_RE.finditer(line):
+            img_u = m.group(2)
+            if img_u not in seen:
+                seen.add(img_u)
+                urls.append(img_u)
+    return urls
+
+
+def rewrite_markdown_image_urls(markdown_body: str, url_map: dict[str, str]) -> str:
+    """Rewrite Markdown image links `![alt](remote_url)` to local relative paths outside fenced code blocks."""
+    if not markdown_body or not url_map:
+        return markdown_body
+    out_lines: list[str] = []
+    in_fence = False
+    for line in markdown_body.splitlines():
+        if line.strip().startswith("```"):
+            in_fence = not in_fence
+            out_lines.append(line)
+            continue
+        if in_fence:
+            out_lines.append(line)
+            continue
+        out_lines.append(
+            _MD_IMAGE_RE.sub(
+                lambda m: f"![{m.group(1)}]({url_map.get(m.group(2), m.group(2))})",
+                line,
+            )
+        )
+    return "\n".join(out_lines)
+
+
 def format_cn_date(ts: int | str | None) -> str:
     """Convert Unix seconds or date string into YYYY-MM-DD (UTC+8)."""
     if ts is None or ts == "":
@@ -124,6 +232,22 @@ class _HTMLToMarkdownConverter(HTMLParser):
     """Lightweight stdlib HTML-to-Markdown converter tuned for WeChat `#js_content`."""
 
     _SKIP_TAGS = {"script", "style", "noscript", "iframe", "svg", "canvas"}
+    _VOID_TAGS = {
+        "area",
+        "base",
+        "br",
+        "col",
+        "embed",
+        "hr",
+        "img",
+        "input",
+        "link",
+        "meta",
+        "param",
+        "source",
+        "track",
+        "wbr",
+    }
     _BLOCK_TAGS = {
         "p",
         "section",
@@ -178,8 +302,12 @@ class _HTMLToMarkdownConverter(HTMLParser):
 
         attr_map = {k.lower(): (v or "") for k, v in attrs}
         style = attr_map.get("style", "").replace(" ", "").lower()
-        if "display:none" in style or "visibility:hidden" in style:
-            self._skip_depth += 1
+        is_hidden = "display:none" in style or (
+            "visibility:hidden" in style and not (t == "img" and attr_map.get("data-src", "").strip())
+        )
+        if is_hidden:
+            if t not in self._VOID_TAGS:
+                self._skip_depth += 1
             return
 
         if t in ("h1", "h2", "h3", "h4", "h5", "h6"):
@@ -227,6 +355,17 @@ class _HTMLToMarkdownConverter(HTMLParser):
         elif t == "a":
             href = attr_map.get("href", "").strip()
             self._link_stack.append((href, []))
+        elif t == "img":
+            img_url = _extract_img_url(attr_map)
+            if img_url:
+                if self._link_stack or self._current_cell is not None:
+                    self._emit(f"![]({img_url})")
+                else:
+                    self._ensure_newline(2)
+                    if self._blockquote_depth > 0:
+                        self._emit("> " * self._blockquote_depth)
+                    self._emit(f"![]({img_url})")
+                    self._ensure_newline(2)
         elif t == "table":
             self._ensure_newline(2)
             self._table_row_index = 0
@@ -244,6 +383,8 @@ class _HTMLToMarkdownConverter(HTMLParser):
 
     def handle_endtag(self, tag: str) -> None:
         t = tag.lower()
+        if t in self._VOID_TAGS:
+            return
         if self._skip_depth > 0:
             if t in self._SKIP_TAGS or self._skip_depth > 0:
                 self._skip_depth = max(0, self._skip_depth - 1)

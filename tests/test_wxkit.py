@@ -21,9 +21,11 @@ from wxkit.cli import main as cli_main
 from wxkit.config import load_config, write_starter_config
 from wxkit.fetch import fetch_article
 from wxkit.http_client import HttpSession
-from wxkit.mcp_server import TOOLS
+from wxkit.mcp_server import TOOLS, call_tool
 from wxkit.parser import (
+    article_asset_slug,
     clean_wechat_url,
+    html_to_markdown,
     parse_markdown_file,
     parse_wechat_html,
     render_markdown_doc,
@@ -31,6 +33,7 @@ from wxkit.parser import (
 from wxkit.search import (
     _search_via_bing_html,
     is_captcha_or_antibot,
+    is_permanent_wechat_url,
     parse_sogou_response,
     parse_structured_web_search_text,
     search_wechat,
@@ -704,3 +707,309 @@ def test_thin_skill_structure_and_line_budget() -> None:
     assert "\ndescription: " in content
     for subcmd in ("wxkit query", "wxkit fetch", "wxkit search", "wxkit accounts", "wxkit doctor", "wxkit --help"):
         assert subcmd in content
+    assert "--images" in content
+    assert "permanent" in content
+    assert "xhskit" in content
+
+
+def test_img_tag_markdown_preservation_and_filtering() -> None:
+    fragment = """
+    <div id="js_content" style="visibility: hidden;">
+      <p>第一段导语</p>
+      <p>
+        <img class="rich_pages wxw-img"
+             data-src="http://mmbiz.qpic.cn/mmbiz_png/LazyId01/640?wx_fmt=png&amp;from=appmsg"
+             src="data:image/gif;base64,R0lGODlhAQABAAAAACw="
+             data-w="1080"
+             style="visibility: hidden !important; width: 100%;" />
+      </p>
+      <p>
+        <img style="display:none" src="https://example.com/hidden-ad.png">隐藏标签后的可见正文不能丢
+      </p>
+      <section>
+        <img src="//mmbiz.qpic.cn/mmbiz_jpg/FallbackSrc02/0?wx_fmt=jpeg">
+        <img src="https://example.com/pixel.gif" width="1" height="1" />
+        <img src="https://example.com/track.png" style="width: 0px;" />
+        <img src="data:image/png;base64,AAAA" />
+        <img src="" data-src="" />
+      </section>
+      <table>
+        <tr><th>指标</th><th>图表</th></tr>
+        <tr><td>良率</td><td><img data-src="https://mmbiz.qpic.cn/mmbiz_png/TableCell03/640?wx_fmt=png"></td></tr>
+      </table>
+    </div>
+    """
+    md = html_to_markdown(fragment)
+    assert "![](https://mmbiz.qpic.cn/mmbiz_png/LazyId01/640?wx_fmt=png&from=appmsg)" in md
+    assert "![](https://mmbiz.qpic.cn/mmbiz_jpg/FallbackSrc02/0?wx_fmt=jpeg)" in md
+    assert "| 良率 | ![](https://mmbiz.qpic.cn/mmbiz_png/TableCell03/640?wx_fmt=png) |" in md
+    assert "隐藏标签后的可见正文不能丢" in md
+    assert "hidden-ad.png" not in md
+    assert "pixel.gif" not in md
+    assert "track.png" not in md
+    assert "data:image" not in md
+
+    # Pure image-post (贴图 / 小绿书 style) with zero body text must still parse cleanly
+    img_only_page = """<!DOCTYPE html><html><head><title>纯贴图研报</title></head><body>
+    <h1 id="activity-name">纯贴图研报</h1>
+    <a id="js_name">图表研究社</a>
+    <div id="js_content"><section><img data-src="https://mmbiz.qpic.cn/mmbiz_png/SlideOnly01/640?wx_fmt=png"></section></div>
+    </body></html>"""
+    parsed = parse_wechat_html(img_only_page, url="https://mp.weixin.qq.com/s/SlidePost01")
+    assert parsed["ok"] is True
+    assert parsed["body"] == "![](https://mmbiz.qpic.cn/mmbiz_png/SlideOnly01/640?wx_fmt=png)"
+
+
+def test_fetch_optional_images_download_and_relative_assets_rewrite(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    png_bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+    jpg_bytes = b"\xff\xd8\xff\xe0\x00\x10JFIF"
+
+    article_html = """<!DOCTYPE html><html><body>
+    <h1 id="activity-name">芯片封装良率图解</h1>
+    <a id="js_name">硬核图解</a>
+    <script>var ct = "1782469800";</script>
+    <div id="js_content">
+      <p>架构总览：</p>
+      <p><img data-src="https://mmbiz.qpic.cn/mmbiz_png/ChartOne/640?wx_fmt=png" /></p>
+      <p><img src="https://mmbiz.qpic.cn/mmbiz_jpg/ChartTwo/640?wx_fmt=jpeg" /></p>
+      <p>重复引用同一张图：<img data-src="https://mmbiz.qpic.cn/mmbiz_png/ChartOne/640?wx_fmt=png" /></p>
+      <pre><code>![](https://mmbiz.qpic.cn/mmbiz_png/CodeFenceExample/640?wx_fmt=png)</code></pre>
+    </div>
+    </body></html>"""
+
+    img_calls: list[str] = []
+
+    def fake_html_get(url: str, _timeout: int) -> tuple[str, str]:
+        return url, article_html
+
+    def fake_img_get(url: str, _timeout: int) -> bytes:
+        img_calls.append(url)
+        if "ChartOne" in url:
+            return png_bytes
+        return jpg_bytes
+
+    store = ArchiveStore(tmp_path)
+
+    # 1. Default `save=True` (download_images=False) keeps remote placeholders and makes 0 image requests
+    res_default = fetch_article(
+        "https://mp.weixin.qq.com/s/ImgSlug88",
+        save=True,
+        store=store,
+        http_getter=fake_html_get,
+        image_getter=fake_img_get,
+    )
+    assert res_default["ok"] is True
+    assert img_calls == []
+    assert res_default["downloaded_images"] == []
+    assert "![](https://mmbiz.qpic.cn/mmbiz_png/ChartOne/640?wx_fmt=png)" in res_default["markdown"]
+
+    # 2. `save=False, download_images=True` does NOT write to disk and keeps remote URLs
+    res_preview = fetch_article(
+        "https://mp.weixin.qq.com/s/ImgSlug88",
+        save=False,
+        download_images=True,
+        store=store,
+        http_getter=fake_html_get,
+        image_getter=fake_img_get,
+    )
+    assert res_preview["ok"] is True
+    assert img_calls == []
+    assert "images_note" in res_preview
+    assert not (store.content_dir / "硬核图解" / "_assets").exists()
+
+    # 3. `save=True, download_images=True` downloads unique images to `<collection_dir>/_assets/<id>/img_XX.<ext>`
+    res_dl = fetch_article(
+        "https://mp.weixin.qq.com/s/ImgSlug88",
+        save=True,
+        download_images=True,
+        store=store,
+        http_getter=fake_html_get,
+        image_getter=fake_img_get,
+    )
+    assert res_dl["ok"] is True
+    assert len(img_calls) == 2  # Deduplicated ChartOne + ignored fenced code block!
+    assert len(res_dl["downloaded_images"]) == 2
+
+    saved_md = Path(res_dl["saved_path"])
+    img1 = saved_md.parent / "_assets" / "ImgSlug88" / "img_01.png"
+    img2 = saved_md.parent / "_assets" / "ImgSlug88" / "img_02.jpg"
+    assert img1.read_bytes() == png_bytes
+    assert img2.read_bytes() == jpg_bytes
+
+    disk_md_text = saved_md.read_text(encoding="utf-8")
+    assert "![](./_assets/ImgSlug88/img_01.png)" in disk_md_text
+    assert "![](./_assets/ImgSlug88/img_02.jpg)" in disk_md_text
+    # Code fence example must remain untouched
+    assert "![](https://mmbiz.qpic.cn/mmbiz_png/CodeFenceExample/640?wx_fmt=png)" in disk_md_text
+
+    # Verify `article_asset_slug` for `__biz`/`sn` and fallback URLs
+    assert article_asset_slug("https://mp.weixin.qq.com/s?__biz=MzA1&mid=10&idx=1&sn=abcdef123456") == "abcdef123456"
+    assert "2026-12-04" in article_asset_slug(
+        "https://mp.weixin.qq.com/s?src=11&timestamp=1796230060",
+        date="2026-12-04",
+        title="测试 标题",
+    )
+
+    # 4. End-to-end CLI `wxkit fetch --save --images --json` via local HTTP server (patched host check via HttpSession)
+    class _ImgServer(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *_args: Any) -> None:
+            return
+
+        def do_GET(self) -> None:
+            if self.path.startswith("/img1"):
+                self.send_response(200)
+                self.send_header("Content-Type", "image/png")
+                self.send_header("Content-Length", str(len(png_bytes)))
+                self.end_headers()
+                self.wfile.write(png_bytes)
+                return
+            page = f"""<html><body>
+            <h1 id="activity-name">CLI配图下载测试</h1><a id="js_name">CLI号</a>
+            <div id="js_content"><p><img data-src="http://127.0.0.1:{self.server.server_port}/img1?wx_fmt=png"></p></div>
+            </body></html>""".encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(page)))
+            self.end_headers()
+            self.wfile.write(page)
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _ImgServer)
+    port = srv.server_address[1]
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        sess = HttpSession(connect_timeout=2.0, read_timeout=4.0)
+        cli_archive = tmp_path / "cli_img_archive"
+        # Redirect mp.weixin.qq.com article fetch to local test server while exercising real image HTTP download
+        res_mcp_style = fetch_article(
+            "https://mp.weixin.qq.com/s/CliLocal01",
+            save=True,
+            download_images=True,
+            config=load_config(archive_dir=cli_archive),
+            session=sess,
+            http_getter=lambda u, _t: (u, sess.get_text(f"http://127.0.0.1:{port}/article")[1]),
+        )
+        assert res_mcp_style["ok"] is True
+        assert len(res_mcp_style["downloaded_images"]) == 1
+        assert Path(res_mcp_style["downloaded_images"][0]).read_bytes() == png_bytes
+        assert "![](./_assets/CliLocal01/img_01.png)" in res_mcp_style["markdown"]
+        sess.close()
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+    # Verify CLI parser accepts `--images` and MCP `wx_fetch` schema exposes `download_images`
+    wx_fetch_tool = next(t for t in TOOLS if t["name"] == "wx_fetch")
+    assert "download_images" in wx_fetch_tool["inputSchema"]["properties"]
+    err_out = call_tool(
+        "wx_fetch",
+        {"url": "https://weixin.sogou.com/link?url=temp", "save": True, "download_images": True},
+        config=load_config(archive_dir=tmp_path),
+    )
+    assert err_out["ok"] is False
+    assert cli_main(["--archive-dir", str(tmp_path), "fetch", "https://weixin.sogou.com/link?url=temp", "--images", "--json"]) == 1
+    _ = capsys.readouterr()
+
+
+def test_search_permanent_flag_and_multi_source_content_indexing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # 1. Unit checks on `is_permanent_wechat_url`
+    assert is_permanent_wechat_url("https://mp.weixin.qq.com/s/PermShort123") is True
+    assert is_permanent_wechat_url("http://mp.weixin.qq.com/s?__biz=MzA1&mid=10&idx=1&sn=abc123#rd") is True
+    assert is_permanent_wechat_url("https://weixin.sogou.com/link?url=dn9a5gY123") is False
+    assert is_permanent_wechat_url("https://weixin.sogou.com/link?url=dn9a5gY&domain=mp.weixin.qq.com") is False
+    assert (
+        is_permanent_wechat_url(
+            "http://mp.weixin.qq.com/s?src=11&timestamp=1796230060&ver=7124&signature=abc123&new=1#rd"
+        )
+        is False
+    )
+
+    # 2. Classic Sogou HTML mix: `/link?url=...` redirect (`permanent: False`), temporary signed URL (`permanent: False`),
+    #    and permanent `/s/<id>` (`permanent: True`)
+    mixed_sogou_html = """
+    <html><body><ul class="news-list">
+      <li><div class="txt-box">
+        <h3><a href="/link?url=dn9a5gY_redirect">搜狗跳转链接文章</a></h3>
+        <p class="txt-info">需要二次解析或走 --web</p>
+      </div></li>
+      <li><div class="txt-box">
+        <h3><a href="http://mp.weixin.qq.com/s?src=11&amp;timestamp=1796230060&amp;ver=7124&amp;signature=sig1">临时签名文章</a></h3>
+        <p class="txt-info">临时签名会过期</p>
+      </div></li>
+      <li><div class="txt-box">
+        <h3><a href="https://mp.weixin.qq.com/s/PermId999">永久短链文章</a></h3>
+        <p class="txt-info">可直接传给 wxkit fetch</p>
+      </div></li>
+    </ul></body></html>
+    """
+    parsed_mix = parse_sogou_response("https://weixin.sogou.com/weixin?type=2&query=test", mixed_sogou_html, limit=10)
+    assert parsed_mix["ok"] is True
+    assert [r["permanent"] for r in parsed_mix["results"]] == [False, False, True]
+
+    # 3. `search_wechat` attaches `permanent` even when custom fallback omits it, and CLI surfaces it in text & JSON
+    monkeypatch.setattr(
+        "wxkit.cli.search_wechat",
+        lambda q, limit=10, web_only=False, config=None: search_wechat(
+            q,
+            limit=limit,
+            web_only=web_only,
+            config=config,
+            sogou_fetcher=lambda _u, _t: ("https://weixin.sogou.com/weixin", mixed_sogou_html),
+        ),
+    )
+    assert cli_main(["search", "测试", "--json"]) == 0
+    s_json = json.loads(capsys.readouterr().out)
+    assert [r["permanent"] for r in s_json["results"]] == [False, False, True]
+
+    assert cli_main(["search", "测试"]) == 0
+    s_txt = capsys.readouterr().out
+    assert "Permanent: no" in s_txt
+    assert "Permanent: yes" in s_txt
+
+    # 4. Multi-source `content/` indexing (e.g. Xiaohongshu note archived by `xhskit`)
+    xhs_dir = tmp_path / "content" / "小红书收藏"
+    xhs_dir.mkdir(parents=True)
+    xhs_md = "\n".join(
+        [
+            "---",
+            'title: "空间多组学长图笔记"',
+            'account: "小红书收藏"',
+            'author: "生信研究者"',
+            'date: "2026-12-04"',
+            'url: "https://www.xiaohongshu.com/explore/674f00112233445566778899"',
+            'source: "xiaohongshu"',
+            "---",
+            "",
+            "# 空间多组学长图笔记",
+            "",
+            "Slide-seq与Stereo-seq细胞通讯推断实战卡片。",
+            "",
+        ]
+    )
+    (xhs_dir / "2026-12-04-空间多组学长图笔记.md").write_text(xhs_md, encoding="utf-8")
+
+    store = ArchiveStore(tmp_path)
+    idx = store.rebuild_index()
+    assert idx["ok"] is True
+    assert idx["total_indexed"] == 1
+
+    q_res = store.query("细胞通讯", account="小红书收藏")
+    assert q_res["ok"] is True
+    assert q_res["count"] == 1
+    assert q_res["results"][0]["url"] == "https://www.xiaohongshu.com/explore/674f00112233445566778899"
+
+    acc_res = store.list_accounts()
+    assert any(a["account"] == "小红书收藏" and a["markdown_count"] == 1 for a in acc_res["accounts"])
+
+    # Verify README companion matrix & MCP descriptions mention xhskit / multi-source content/
+    for doc_name in ("README.md", "README.zh-CN.md"):
+        doc_txt = (REPO_ROOT / doc_name).read_text(encoding="utf-8")
+        for companion in ("wxkit", "xhskit", "wxshare", "wxclaw", "xhskit ocr"):
+            assert companion in doc_txt

@@ -19,7 +19,10 @@ TOOLS: list[dict[str, Any]] = [
             "Search WeChat Official Account (`微信公众号`) articles across the web "
             "(Sogou WeChat vertical search with immediate fallback to `site:mp.weixin.qq.com` web search "
             "if Sogou blocks or shows a CAPTCHA; never attempts to solve or bypass CAPTCHAs). "
-            "Returns title, account, date, snippet, url, source, and `captcha_blocked` metadata."
+            "Returns title, account, date, snippet, url, `permanent` boolean (`true` for permanent "
+            "`mp.weixin.qq.com` `/s/<id>` or `__biz`/`sn` URLs; `false` for Sogou `/link?url=...` redirects "
+            "or temporary signed links — re-run with `web_only=true` before calling `wx_fetch`), "
+            "source, and `captcha_blocked` metadata."
         ),
         "inputSchema": {
             "type": "object",
@@ -43,9 +46,11 @@ TOOLS: list[dict[str, Any]] = [
         "name": "wx_fetch",
         "description": (
             "Fetch a `mp.weixin.qq.com` article URL and convert to clean Markdown "
-            "(YAML frontmatter with title, account, date, url + clean body). "
+            "(YAML frontmatter with title, account, date, url + clean body preserving `<img>` tags as Markdown image links). "
             "When `save=true`, saves to `<archive_dir>/content/<account>/<YYYY-MM-DD>-<title>.md` "
-            "and atomically updates the local SQLite FTS5 index."
+            "and atomically updates the local SQLite FTS5 index; additionally setting `download_images=true` "
+            "downloads article images to `<collection_dir>/_assets/<slug_or_id>/img_XX.<ext>` and rewrites "
+            "Markdown image links to relative `./_assets/...` paths."
         ),
         "inputSchema": {
             "type": "object",
@@ -56,6 +61,14 @@ TOOLS: list[dict[str, Any]] = [
                     "description": "Save Markdown to local archive and update FTS5 index.",
                     "default": False,
                 },
+                "download_images": {
+                    "type": "boolean",
+                    "description": (
+                        "When used with `save=true`, download article images to "
+                        "`<collection_dir>/_assets/<slug_or_id>/img_XX.<ext>` and rewrite Markdown links to `./_assets/...`."
+                    ),
+                    "default": False,
+                },
             },
             "required": ["url"],
         },
@@ -63,8 +76,10 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "wx_query_local",
         "description": (
-            "Fast Chinese/English full-text search across the local WeChat archive "
-            "(SQLite FTS5 index over saved Markdown articles in `content/` and optional read-only `wewe-rss.db` metadata)."
+            "Fast Chinese/English full-text search across the local SQLite FTS5 archive "
+            "(indexes saved WeChat Official Account Markdown articles in `<archive_dir>/content/`, "
+            "any other Markdown sources placed under `<archive_dir>/content/` such as Xiaohongshu notes "
+            "archived by `xhskit`, and optional read-only `wewe-rss.db` metadata)."
         ),
         "inputSchema": {
             "type": "object",
@@ -75,7 +90,7 @@ TOOLS: list[dict[str, Any]] = [
                 },
                 "account": {
                     "type": "string",
-                    "description": "Optional exact WeChat Official Account name filter.",
+                    "description": "Optional exact Official Account or `content/` collection name filter.",
                 },
                 "since": {
                     "type": "string",
@@ -93,8 +108,9 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "wx_list_accounts",
         "description": (
-            "List followed and locally archived WeChat Official Accounts with full-text Markdown counts, "
-            "historical metadata counts, total article counts, and latest publish dates."
+            "List followed and locally archived WeChat Official Accounts — plus any other Markdown collections "
+            "indexed under `<archive_dir>/content/` (such as Xiaohongshu notes archived by `xhskit`) — "
+            "with full-text Markdown counts, historical metadata counts, total article counts, and latest publish dates."
         ),
         "inputSchema": {
             "type": "object",
@@ -150,6 +166,7 @@ def call_tool(
         return fetch_article(
             str(args.get("url") or ""),
             save=bool(args.get("save", False)),
+            download_images=bool(args.get("download_images", False)),
             store=store,
             config=cfg,
         )

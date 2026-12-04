@@ -61,7 +61,33 @@ def _make_session_getter(
     return _get
 
 
-def _parse_sogou_next_flight(html_text: str, limit: int) -> list[dict[str, str]]:
+def is_permanent_wechat_url(url: str) -> bool:
+    """Return True if `url` is a permanent WeChat `/s/<id>` or `__biz=`/`sn=` article URL."""
+    u = clean_wechat_url(url)
+    if not u:
+        return False
+    parsed = urllib.parse.urlsplit(u)
+    if (parsed.hostname or "").lower() != "mp.weixin.qq.com":
+        return False
+    if re.match(r"^/s/[A-Za-z0-9_-]+$", parsed.path):
+        return True
+    qs = urllib.parse.parse_qs(parsed.query)
+    return bool(qs.get("__biz") or qs.get("sn"))
+
+
+def _ensure_permanent_field(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    normalized: list[dict[str, Any]] = []
+    for item in items:
+        entry = dict(item)
+        if "permanent" not in entry:
+            entry["permanent"] = is_permanent_wechat_url(str(entry.get("url") or ""))
+        else:
+            entry["permanent"] = bool(entry["permanent"])
+        normalized.append(entry)
+    return normalized
+
+
+def _parse_sogou_next_flight(html_text: str, limit: int) -> list[dict[str, Any]]:
     """Parse Sogou's Next.js SSR `www.sogou.com/iweixin` Flight data."""
     chunks: list[str] = []
     for m in re.finditer(r'self\.__next_f\.push\(\[1,("(?:[^"\\]|\\.)*")\]\)', html_text, re.S):
@@ -73,7 +99,7 @@ def _parse_sogou_next_flight(html_text: str, limit: int) -> list[dict[str, str]]
         return []
 
     payload = "".join(chunks)
-    results: list[dict[str, str]] = []
+    results: list[dict[str, Any]] = []
     seen_urls: set[str] = set()
 
     decoder = json.JSONDecoder()
@@ -130,6 +156,7 @@ def _parse_sogou_next_flight(html_text: str, limit: int) -> list[dict[str, str]]
                 "date": date_str,
                 "snippet": snippet[:280],
                 "url": url,
+                "permanent": is_permanent_wechat_url(url),
                 "source": "sogou",
             }
         )
@@ -137,12 +164,12 @@ def _parse_sogou_next_flight(html_text: str, limit: int) -> list[dict[str, str]]
     return results
 
 
-def _parse_sogou_classic_html(html_text: str, limit: int) -> list[dict[str, str]]:
+def _parse_sogou_classic_html(html_text: str, limit: int) -> list[dict[str, Any]]:
     """Parse classic `weixin.sogou.com` `<ul class="news-list">` HTML."""
     ul_m = re.search(r'<ul\b[^>]*class=["\'][^"\']*news-list[^"\']*["\'][^>]*>(.*?)</ul>', html_text, re.S)
     if not ul_m:
         return []
-    results: list[dict[str, str]] = []
+    results: list[dict[str, Any]] = []
     seen: set[str] = set()
     for li_m in re.finditer(r"<li\b[^>]*>(.*?)</li>", ul_m.group(1), re.S):
         if len(results) >= limit:
@@ -174,6 +201,7 @@ def _parse_sogou_classic_html(html_text: str, limit: int) -> list[dict[str, str]
                 "date": date_str,
                 "snippet": re.sub(r"\s+", " ", snippet)[:280],
                 "url": url,
+                "permanent": is_permanent_wechat_url(url),
                 "source": "sogou",
             }
         )
@@ -201,13 +229,13 @@ def parse_sogou_response(final_url: str, html_text: str, limit: int = 10) -> dic
     }
 
 
-def parse_structured_web_search_text(text: str, limit: int = 10) -> list[dict[str, str]]:
+def parse_structured_web_search_text(text: str, limit: int = 10) -> list[dict[str, Any]]:
     """Parse structured text search snippets (`Title:/URL:` or Markdown/numbered lists) into result dicts."""
     raw = (text or "").strip()
     if not raw:
         return []
 
-    results: list[dict[str, str]] = []
+    results: list[dict[str, Any]] = []
     seen: set[str] = set()
 
     for m_kv in re.finditer(
@@ -229,6 +257,7 @@ def parse_structured_web_search_text(text: str, limit: int = 10) -> list[dict[st
                 "date": dm.group(1) if dm else "",
                 "snippet": re.sub(r"\s+", " ", snip)[:280],
                 "url": url,
+                "permanent": is_permanent_wechat_url(url),
                 "source": "web_fallback:text",
             }
         )
@@ -275,6 +304,7 @@ def parse_structured_web_search_text(text: str, limit: int = 10) -> list[dict[st
                 "date": date_m.group(1) if date_m else "",
                 "snippet": re.sub(r"\s+", " ", snippet)[:280],
                 "url": url,
+                "permanent": is_permanent_wechat_url(url),
                 "source": "web_fallback:text",
             }
         )
@@ -285,7 +315,7 @@ def _search_via_bing_html(
     query: str,
     limit: int = 10,
     http_getter: Callable[[str, int], tuple[str, str]] | None = None,
-) -> list[dict[str, str]]:
+) -> list[dict[str, Any]]:
     """Pure-stdlib `site:mp.weixin.qq.com` Bing HTML fallback (never bypasses CAPTCHAs)."""
     getter = http_getter or _make_session_getter(
         get_shared_session(),
@@ -293,7 +323,7 @@ def _search_via_bing_html(
         read_timeout=12.0,
     )
     q = urllib.parse.quote(f"site:mp.weixin.qq.com {query}")
-    hits: list[dict[str, str]] = []
+    hits: list[dict[str, Any]] = []
     seen: set[str] = set()
 
     for host in ("https://www.bing.com", "https://cn.bing.com"):
@@ -344,24 +374,13 @@ def _search_via_bing_html(
                     "date": date_str,
                     "snippet": re.sub(r"\s+", " ", snippet)[:280],
                     "url": clean_u,
+                    "permanent": is_permanent_wechat_url(clean_u),
                     "source": "web_fallback:bing",
                 }
             )
         if hits:
             break
     return hits
-
-
-def is_permanent_wechat_url(url: str) -> bool:
-    """Return True if `url` is a permanent WeChat `/s/<id>` or `__biz=`/`sn=` article URL."""
-    u = clean_wechat_url(url)
-    if "mp.weixin.qq.com" not in u:
-        return False
-    parsed = urllib.parse.urlsplit(u)
-    if re.match(r"^/s/[A-Za-z0-9_-]+$", parsed.path):
-        return True
-    qs = urllib.parse.parse_qs(parsed.query)
-    return bool(qs.get("__biz") or qs.get("sn"))
 
 
 def search_wechat(
@@ -372,7 +391,7 @@ def search_wechat(
     config: WxkitConfig | None = None,
     session: HttpSession | None = None,
     sogou_fetcher: Callable[[str, int], tuple[str, str]] | None = None,
-    fallback_searcher: Callable[[str, int], list[dict[str, str]]] | None = None,
+    fallback_searcher: Callable[[str, int], list[dict[str, Any]]] | None = None,
 ) -> dict[str, Any]:
     """Search WeChat Official Account articles across the web.
 
@@ -420,7 +439,7 @@ def search_wechat(
             parsed = parse_sogou_response(final_url, html_text, limit=cap)
             captcha_blocked = bool(parsed.get("captcha_blocked"))
             if parsed.get("ok") and parsed.get("results"):
-                items = list(parsed["results"][:cap])
+                items = _ensure_permanent_field(list(parsed["results"][:cap]))
                 return {
                     "ok": True,
                     "query": q,
@@ -435,7 +454,7 @@ def search_wechat(
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             sogou_error = f"Sogou request failed: {exc}"
 
-    fb_items = fb(q, cap)
+    fb_items = _ensure_permanent_field(fb(q, cap)[:cap])
     fb_source = fb_items[0]["source"] if fb_items else "web_fallback"
     out: dict[str, Any] = {
         "ok": True,
@@ -444,7 +463,7 @@ def search_wechat(
         "source": fb_source,
         "captcha_blocked": captcha_blocked,
         "fallback_used": not web_only,
-        "results": fb_items[:cap],
+        "results": fb_items,
     }
     if sogou_error:
         out["sogou_note"] = sogou_error

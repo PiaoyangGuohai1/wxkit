@@ -59,8 +59,9 @@ def cmd_search(args: argparse.Namespace) -> int:
     for idx, item in enumerate(res.get("results", []), 1):
         acc = item.get("account") or "-"
         dt = item.get("date") or "-"
+        perm = "yes" if item.get("permanent") else "no"
         print(f"\n{idx}. {item['title']}")
-        print(f"   Account: {acc} | Date: {dt} | Source: {item['source']}")
+        print(f"   Account: {acc} | Date: {dt} | Source: {item['source']} | Permanent: {perm}")
         print(f"   URL: {item['url']}")
         if item.get("snippet"):
             print(f"   Snippet: {item['snippet']}")
@@ -70,7 +71,13 @@ def cmd_search(args: argparse.Namespace) -> int:
 def cmd_fetch(args: argparse.Namespace) -> int:
     cfg = _cfg_from_args(args)
     store = ArchiveStore(config=cfg)
-    res = fetch_article(args.url, save=args.save, store=store, config=cfg)
+    res = fetch_article(
+        args.url,
+        save=args.save,
+        download_images=bool(getattr(args, "images", False)),
+        store=store,
+        config=cfg,
+    )
     if args.json:
         _emit_json(res)
         return 0 if res.get("ok") else 1
@@ -80,8 +87,12 @@ def cmd_fetch(args: argparse.Namespace) -> int:
         return 1
 
     print(res["markdown"], end="")
+    if res.get("images_note"):
+        print(f"\n[WARN] {res['images_note']}", file=sys.stderr)
     if res.get("saved_path"):
-        print(f"\n[saved] {res['saved_path']}", file=sys.stderr)
+        dl_cnt = len(res.get("downloaded_images") or [])
+        img_suffix = f" ({dl_cnt} image(s) -> _assets/)" if dl_cnt else ""
+        print(f"\n[saved] {res['saved_path']}{img_suffix}", file=sys.stderr)
     return 0
 
 
@@ -759,6 +770,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_fetch.add_argument("url", help="Article URL (https://mp.weixin.qq.com/s/...).")
     p_fetch.add_argument("--save", action="store_true", help="Save Markdown to local archive and atomically update FTS5 index.")
+    p_fetch.add_argument(
+        "--images",
+        action="store_true",
+        help="When used with --save, download article images to _assets/<id>/img_XX.<ext> and rewrite Markdown links.",
+    )
     p_fetch.add_argument("--json", action="store_true", help="Output structured JSON.")
 
     p_index = sub.add_parser(

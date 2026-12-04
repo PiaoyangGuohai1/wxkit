@@ -2,7 +2,17 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-微信公众号全网检索、干净 Markdown 抓取归档与本地 SQLite FTS5 中英文全文检索工具 —— **100% 基于 Python 3.12+ 标准库实现**（零第三方运行时依赖），默认推荐 **Lean CLI + 薄 Skill（`skills/wxkit/SKILL.md`）** 接入模式（对编码 Agent 几乎零上下文开销），并内置**可选的 stdio MCP 服务与 Orca 原生插件**以兼容无终端客户端或一键挂载场景。
+微信公众号全网检索、干净 Markdown 抓取归档与统一本地 SQLite FTS5 中英文全文检索工具 —— **100% 基于 Python 3.12+ 标准库实现**（零第三方运行时依赖），默认推荐 **Lean CLI + 薄 Skill（`skills/wxkit/SKILL.md`）** 接入模式（对编码 Agent 几乎零上下文开销），并内置**可选的 stdio MCP 服务与 Orca 原生插件**以兼容无终端客户端或一键挂载场景。
+
+## 平台与前置依赖一览（Platform × Prerequisites）
+
+| 运行平台 | 支持能力 | 前置依赖 |
+|---|---|---|
+| **macOS** (`arm64` / `x86_64`) | 完整 `wxkit` CLI、薄 Skill、MCP 服务、Orca 插件、`--save --images` 原图下载、可选 WeWe-RSS 同步；可配合 `xhskit`（`xhskit ocr` 原生 Apple Vision 长图 OCR）及 `wxshare` / `wxclaw` | **Python 3.12+** 标准库（`dependencies = []`）；推荐 `uv`（`pipx` / `venv` 均可） |
+| **Linux** (`x86_64` / `arm64`) | 完整 `wxkit` CLI、薄 Skill、MCP 服务、`--save --images` 原图下载、可选 WeWe-RSS 同步；可配合 `wxclaw` | **Python 3.12+** 标准库（内置 `sqlite3` 启用 FTS5，Debian/Ubuntu/Fedora/`uv python` 默认自带） |
+| **Windows / WSL2** | `wxkit` CLI、薄 Skill、MCP 服务、`--save --images`、可选 WeWe-RSS 同步（编码 Agent 建议在 WSL2 下使用） | **Python 3.12+** 标准库 |
+
+> 还不确定该装哪几个配套工具？可直达文末 **[我该安装哪个工具？（四仓配套矩阵）](#我该安装哪个工具四仓配套矩阵)** —— `wxkit` 是跨平台零依赖的基础入口。
 
 ---
 
@@ -10,9 +20,9 @@
 
 微信公众号沉淀了大量中文技术长文、行业研报与学术解读，但在本地知识库与 AI Agent 中检索和留存公众号内容一直有两个痛点：网页端反爬严重、正文中夹杂大量样式噪音与隐藏标签。`wxkit` 用纯标准库把整条链路收敛为一个轻量工具：
 
-1. **全网搜公众号（`wxkit search` / `wx_search`）**：优先检索搜狗微信垂直源（`weixin.sogou.com`）；遇到验证码或反爬拦截时**绝不尝试破解或绕过**，立即短路标记 `captcha_blocked: true` 并自动回退到 `site:mp.weixin.qq.com` 网页检索，不做无意义重试。
-2. **抓取转干净 Markdown 并原子入库（`wxkit fetch` / `wx_fetch`）**：基于持久连接（Keep-Alive，连接/读取双超时分离）拉取 `mp.weixin.qq.com` 文章，自动跟踪账号迁移跳转（`transferTargetLink`），剥离脚本、隐藏广告与微信私有区高亮字符（PUA），生成带 YAML frontmatter 的标准 Markdown。加 `--save` 时写入 `<archive_dir>/content/<account>/<YYYY-MM-DD>-<title>.md`，并以 **O(1) 单篇原子事务**毫秒级更新 FTS5 索引，无需重扫全库。
-3. **中英文精准 SQLite FTS5 全文检索（`wxkit query` / `wx_query_local`）**：对中文按单字位置短语切分索引（如 `存储芯片` -> `"存 储 芯 片"`），配合英文/数字前缀词元与 `OR` 布尔组合，原生支持 1 字、2 字、多字中文精确子串检索与中英混搜；开启 `WAL` 并发模式，全量同步时按文件 `mtime` 与 `size` 增量跳过未改动文件。
+1. **全网搜公众号（`wxkit search` / `wx_search`）**：优先检索搜狗微信垂直源（`weixin.sogou.com`），为每条结果标注 `"permanent": true|false`（区分可直接抓取的 `mp.weixin.qq.com` 永久链接与搜狗临时跳转链接）；遇到验证码或反爬拦截时**绝不尝试破解或绕过**，立即短路标记 `captcha_blocked: true` 并自动回退到 `site:mp.weixin.qq.com` 网页检索，不做无意义重试。
+2. **抓取转干净 Markdown 与可选配图归档（`wxkit fetch` / `wx_fetch`）**：基于持久连接（Keep-Alive，连接/读取双超时分离）拉取 `mp.weixin.qq.com` 文章，自动跟踪账号迁移跳转（`transferTargetLink`），剥离脚本、隐藏广告与微信私有区高亮字符（PUA），默认保留正文 `<img>` 标签（优先取 `data-src` 再取 `src`，跳过空白与统计像素）为 `![](<img_url>)` 链接。加 `--save` 时写入 `<archive_dir>/content/<account>/<YYYY-MM-DD>-<title>.md` 并以 **O(1) 单篇原子事务**毫秒级更新 FTS5 索引；同时传入 `--images` 时将正文图片下载至 `<collection_dir>/_assets/<slug_or_id>/img_XX.<ext>` 并改写为 `./_assets/...` 相对路径（不捆绑 OCR，macOS 下如需识别图中文字可直接调用 `xhskit ocr`）。
+3. **统一本地中英文 SQLite FTS5 全文检索（`wxkit query` / `wx_query_local`）**：对中文按单字位置短语切分索引（如 `存储芯片` -> `"存 储 芯 片"`），配合英文/数字前缀词元与 `OR` 布尔组合，原生支持 1 字、2 字、多字中文精确子串检索与中英混搜；开启 `WAL` 并发模式，按 `mtime`/`size` 增量扫描 `<archive_dir>/content/` 下的公众号文章及其他 Markdown 归档源（如 [`xhskit`](https://github.com/PiaoyangGuohai1/xhskit) 归档的小红书图文笔记）。
 4. **可选接入本地 WeWe-RSS（`wxkit sync` / `wx_sync`）**：支持从本机自建的 [WeWe-RSS](https://github.com/cooderl/wewe-rss) Atom/RSS 源增量拉取近期全文，并以严格只读模式（`?mode=ro`）合并索引 `wewe-rss.db` 中的历史文章元数据。
 5. **Lean CLI + 薄 Skill 优先（可选 MCP 与 Orca 插件）**：面向具备终端能力的编码 Agent（`Orca`、`Claude Code`、`Codex`、`Antigravity`），默认采用 **`wxkit` CLI + [`skills/wxkit/SKILL.md`](skills/wxkit/SKILL.md)**，平时只占一行描述指针，避免常驻加载 5 个 MCP 工具 JSON Schema 浪费上下文；面向无 Shell 的桌面端客户端或偏好一键挂载的场景，仍内置完整的 `wxkit mcp` 与 `orca-plugin.json`。
 
@@ -118,9 +128,10 @@ wxkit init --archive-dir "~/Documents/ObsidianVault/WeChat"
 wxkit search "单细胞空间转录组" --limit 10
 wxkit search "HBM 存储" --web --json
 
-# 2. 抓取单篇文章转干净 Markdown（加 --save 落盘并毫秒级原子更新索引）
+# 2. 抓取单篇文章转干净 Markdown（加 --save 落盘并原子更新索引；加 --images 同步保存配图至 _assets/）
 wxkit fetch "https://mp.weixin.qq.com/s/..."
 wxkit fetch "https://mp.weixin.qq.com/s/..." --save
+wxkit fetch "https://mp.weixin.qq.com/s/..." --save --images
 
 # 3. 本地归档库中英文全文检索（支持中文子串、英文前缀与 OR 组合）
 wxkit query "单细胞 OR Visium" --since 2026-01-01 --limit 20
@@ -147,10 +158,10 @@ wxkit mcp-config --client orca
 
 | 工具名 | 说明 |
 |---|---|
-| `wx_search` | 全网检索微信公众号文章（搜狗垂直源 + 遇到验证码时自动干净回退至 `site:mp.weixin.qq.com`）。 |
-| `wx_fetch` | 将 `mp.weixin.qq.com` 链接转为带 YAML frontmatter 的干净 Markdown；`save=true` 时落盘并原子更新 FTS5 索引。 |
-| `wx_query_local` | 毫秒级检索本地微信公众号归档库（支持中英文混合、`OR` 语法及按公众号/日期过滤）。 |
-| `wx_list_accounts` | 列出本地已归档与已关注公众号及全文篇数、历史元数据篇数、最新发文日期。 |
+| `wx_search` | 全网检索微信公众号文章（搜狗垂直源 + 遇到验证码时自动干净回退至 `site:mp.weixin.qq.com`，返回每条结果的 `permanent` 永久链接标记）。 |
+| `wx_fetch` | 将 `mp.weixin.qq.com` 链接转为带 YAML frontmatter 的干净 Markdown（保留 `<img>` 配图链接）；`save=true` 落盘并原子更新 FTS5，`download_images=true` 同步下载配图至 `_assets/`。 |
+| `wx_query_local` | 毫秒级检索本地 SQLite FTS5 归档库（覆盖微信公众号文章及 `content/` 下如 `xhskit` 等其他 Markdown 集合，支持中英混搜、`OR` 语法及按来源/日期过滤）。 |
+| `wx_list_accounts` | 列出本地已归档/已关注公众号及 `content/` 下其他集合的全文篇数、历史元数据篇数与最新日期。 |
 | `wx_sync` | 从本机运行中的 WeWe-RSS 实例增量拉取新文章并刷新本地 FTS5 索引。 |
 
 ---
@@ -189,10 +200,16 @@ uv tool uninstall wxkit
 
 ---
 
-## 同系列工具（微信 × 本地 AI 协作套件）
+## 我该安装哪个工具？（四仓配套矩阵）
 
-- **[`wxclaw`](https://github.com/PiaoyangGuohai1/wxclaw)** — 零 LLM、零 Shell 执行的微信 ClawBot（腾讯官方 iLink API）↔ Orca 多 Bot 手机端桥接器，支持手机微信文字、语音、加密附件收发与 `Needs you` 审批卡片同步。
-- **[`wxshare`](https://github.com/PiaoyangGuohai1/wxshare)** — macOS 原生系统分享扩展（Share Extension），支持从桌面端微信一键把公众号文章、合并聊天记录与文件转发至本地 AI 收件箱。
+整套中文内容采集 × 本地 AI 协作工具拆分为 4 个职责单一、互不强耦合的独立仓库。**建议优先安装跨平台零依赖的 `wxkit`** 作为统一检索与归档底座，再按操作系统与使用场景选装其余组件：
+
+| 工具仓库 | 核心定位 | 平台与前置条件 | 什么时候安装它？ |
+|---|---|---|---|
+| **[`wxkit`](https://github.com/PiaoyangGuohai1/wxkit)** *(跨平台入口)* | 微信公众号全网检索、干净 Markdown + 可选 `_assets/` 配图归档，以及覆盖 `content/` 全目录的本地 SQLite FTS5 中英文检索引擎 | **macOS / Linux / WSL** · 仅需 Python 3.12+ 标准库（零第三方依赖） | 需要在任意终端或编码 Agent 中搜公众号、存 `mp.weixin.qq.com` 文章，或统一全文检索本地 `content/` 归档库时首选安装。 |
+| **[`xhskit`](https://github.com/PiaoyangGuohai1/xhskit)** | 小红书分享链接（`xhslink.com` / `xiaohongshu.com`）图文抓取 + macOS 原生 Apple Vision 长图卡片 OCR 工具（`xhskit ocr`） | **macOS** · Python 3.12+ + Xcode Command Line Tools（原生 `VNRecognizeTextRequest`） | 需要把小红书图文/长图笔记归档进同一套 `content/` FTS5 检索库，**或**需要对 `wxkit fetch --save --images` 下载的贴图/表格截图执行本机高精度中英文 OCR（`xhskit ocr ./_assets/<id>`）时安装。 |
+| **[`wxshare`](https://github.com/PiaoyangGuohai1/wxshare)** | macOS 原生系统分享扩展（`com.apple.share-services`）+ 防 Zip Slip 解包投递 CLI，承接桌面微信「合并转发」、文章卡片与文件 | **macOS** · Mac 微信 + Xcode Command Line Tools + Orca + Python 3.12+ | 需要从桌面端 Mac 微信一键把多选合并的群聊记录、公众号卡片或文件安全投递给本地 Orca Bot（严格隔离 `UNTRUSTED DATA`）时安装。 |
+| **[`wxclaw`](https://github.com/PiaoyangGuohai1/wxclaw)** | 零 LLM、零 Shell 执行的手机微信 ClawBot（腾讯官方 iLink Bot API）↔ Orca 多 Bot 桥接服务，支持语音、加密附件、`Needs you` 同步与 WYSIWYS 审批卡 | **macOS / Linux** · Python 3.12+ + Orca + 微信 iLink ClawBot | 需要在外出时用手机微信 1:1 远程给本机 Orca Bot 派活、收发文件并对敏感操作做引用确认审批（免公网端口）时安装。 |
 
 ## 本地开发与验证
 
