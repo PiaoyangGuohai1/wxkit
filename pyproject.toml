@@ -1,0 +1,55 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "wxkit"
+version = "0.1.0"
+description = "WeChat Official Account web search, clean Markdown archiver, and CJK SQLite FTS5 full-text search (CLI + MCP server + Orca plugin, pure Python 3.12 stdlib)."
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.12"
+keywords = [
+    "wechat",
+    "mp-weixin",
+    "markdown",
+    "sqlite",
+    "fts5",
+    "cjk-search",
+    "mcp",
+    "orca",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Text Processing :: Indexing",
+    "Topic :: Text Processing :: Markup :: Markdown",
+]
+dependencies = []
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/PiaoyangGuohai1/wxkit"
+Repository = "https://github.com/PiaoyangGuohai1/wxkit"
+Issues = "https://github.com/PiaoyangGuohai1/wxkit/issues"
+
+[project.scripts]
+wxkit = "wxkit.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["wxkit"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-p no:cacheprovider"

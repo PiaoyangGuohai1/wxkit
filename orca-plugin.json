@@ -1,0 +1,27 @@
+{
+  "manifestVersion": 2,
+  "execution": "declarative",
+  "id": "wxkit",
+  "name": "wxkit — WeChat Official Account Search & Archive",
+  "version": "0.1.0",
+  "description": "WeChat Official Account web search, clean Markdown archiver, and local CJK SQLite FTS5 search via MCP.",
+  "author": {
+    "name": "PiaoyangGuohai1",
+    "url": "https://github.com/PiaoyangGuohai1"
+  },
+  "repository": "https://github.com/PiaoyangGuohai1/wxkit",
+  "homepage": "https://github.com/PiaoyangGuohai1/wxkit",
+  "license": "MIT",
+  "engines": {
+    "orca": ">=1.4.276"
+  },
+  "contributes": {
+    "mcpServers": [
+      {
+        "name": "wxkit",
+        "command": "wxkit",
+        "args": ["mcp"]
+      }
+    ]
+  }
+}

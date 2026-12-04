@@ -1,0 +1,29 @@
+# Example ~/.config/wxkit/config.toml
+# Create via `wxkit init` or set WXKIT_CONFIG=/path/to/config.toml.
+# Precedence: CLI flags > WXKIT_* environment variables > config.toml > built-in defaults.
+
+# Archive root directory storing:
+#   - `content/<account>/<YYYY-MM-DD>-<title>.md` (clean YAML-frontmatter Markdown)
+#   - `data/wxkit_fts.db` (WAL-backed SQLite FTS5 Chinese/English full-text index)
+#
+# Examples for custom archive locations:
+#   archive_dir = "~/Documents/ObsidianVault/WeChat"
+#   archive_dir = "~/Workspace/wechat-archive"
+archive_dir = "~/.local/share/wxkit"
+
+# Optional explicit SQLite FTS5 index path (`WXKIT_DB_PATH`).
+# Leave commented out to store the index at `<archive_dir>/data/wxkit_fts.db`.
+# db_path = "~/.local/share/wxkit/data/wxkit_fts.db"
+
+# Optional path to a local WeWe-RSS SQLite database opened strictly read-only (`?mode=ro`)
+# during `wxkit index`. Defaults to `<archive_dir>/wewe-rss/data/wewe-rss.db`.
+# wewe_rss_db_path = "~/.local/share/wxkit/wewe-rss/data/wewe-rss.db"
+
+# Optional local WeWe-RSS Atom/RSS feed endpoint and auth code for `wxkit sync`
+# (`WXKIT_WEWE_RSS_URL` and `WXKIT_WEWE_RSS_AUTH_CODE`).
+wewe_rss_url = "http://127.0.0.1:4000/feeds/all.atom"
+wewe_rss_auth_code = ""
+
+# Persistent HTTP client timeouts (seconds)
+connect_timeout = 5.0
+read_timeout = 15.0
