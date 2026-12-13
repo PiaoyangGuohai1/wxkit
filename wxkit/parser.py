@@ -55,8 +55,12 @@ _DELETED_MARKERS = (
 _WECHAT_CAPTCHA_MARKERS = (
     "wappoc_appmsgcaptcha",
     "secitptpage/verify",
+)
+
+_WECHAT_CAPTCHA_TEXT_MARKERS = (
     "完成验证后即可继续访问",
     "去验证",
+    "环境异常",
 )
 
 
@@ -530,11 +534,13 @@ def parse_wechat_html(raw_html: str, url: str = "") -> dict[str, Any]:
     text = raw_html or ""
     norm_url = clean_wechat_url(url)
 
+    has_article_content = 'id="js_content"' in text or 'id="js_image_desc"' in text
+
     # 1. Detect anti-bot / CAPTCHA gate in final URL or HTML (never attempt to bypass)
     if (
         is_captcha_url(norm_url)
         or any(mk in text for mk in _WECHAT_CAPTCHA_MARKERS)
-        or ("环境异常" in text and 'id="js_content"' not in text)
+        or (not has_article_content and any(mk in text for mk in _WECHAT_CAPTCHA_TEXT_MARKERS))
     ):
         return {
             "ok": False,

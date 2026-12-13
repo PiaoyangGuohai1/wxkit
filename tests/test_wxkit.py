@@ -245,6 +245,25 @@ def test_parse_wechat_html_and_atomic_single_file_upsert(
     assert blocked["ok"] is False
     assert blocked["captcha_blocked"] is True
 
+    # Real CAPTCHA text without article body container must still be blocked
+    captcha_text_only = "<html><body><p>请点击去验证</p></body></html>"
+    blocked_text = parse_wechat_html(captcha_text_only, url="https://mp.weixin.qq.com/s/blocked2")
+    assert blocked_text["ok"] is False
+    assert blocked_text["captcha_blocked"] is True
+
+    # Normal article mentioning ordinary phrases like "去验证" inside js_content must NOT false-positive
+    article_with_verify_phrase = SAMPLE_WECHAT_HTML.replace(
+        "企业级SSD放量",
+        "我们可以用实验去验证这个假设，并排查环境异常与完成验证后即可继续访问的边界",
+    )
+    parsed_phrase = parse_wechat_html(
+        article_with_verify_phrase,
+        url="https://mp.weixin.qq.com/s/AbCdEf123",
+    )
+    assert parsed_phrase["ok"] is True
+    assert parsed_phrase["captcha_blocked"] is False
+    assert "去验证这个假设" in parsed_phrase["body"]
+
     migrated_html = """<html><head><title>账号已迁移</title></head><body>
     <script>var transferTargetLink = 'http://mp.weixin.qq.com/s/NewTarget99';</script>
     </body></html>"""
