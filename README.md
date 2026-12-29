@@ -55,6 +55,18 @@ wxkit doctor
 
 > **China mainland PyPI tip**: `wxkit` itself has **zero** runtime third-party dependencies. If installing `pytest` for development on a slow network, pass `--index-url https://pypi.tuna.tsinghua.edu.cn/simple` to `uv` or `pip`.
 
+### Optional WeRead Sync
+
+Install the optional `wechrss` extra to enable `wechrss-sync`, which reads followed Official Accounts through the WeRead protocol and archives new articles into the same `wxkit` archive:
+
+```sh
+uv tool install ".[wechrss]"
+wechrss-sync status
+wechrss-sync pull --precheck
+```
+
+Set `wxclaw_bot` in `~/.config/wxkit/config.toml` if `wechrss-sync login --notify-wxclaw` should report the login result through `wxclaw`. The optional implementation vendors the WeRSS modules under `wxkit/_wechrss/` (MIT; see `wxkit/_wechrss/LICENSE`).
+
 ### 2. Connect Your Coding Agent: CLI + Thin Skill (Recommended Default)
 
 For shell-capable coding agents (**Orca**, **Claude Code**, **OpenAI Codex**, **Antigravity**), install the thin skill [`skills/wxkit/SKILL.md`](skills/wxkit/SKILL.md) instead of mounting an always-on MCP server. Only a single-line skill description stays in context until WeChat search/archiving is actually needed:
@@ -215,7 +227,7 @@ Each tool in the local Chinese social/knowledge × AI agent suite stays small, s
 
 ```sh
 python3 -m venv .venv
-.venv/bin/pip install -e ".[dev]"
+.venv/bin/pip install -e ".[dev,wechrss]"
 .venv/bin/pytest -v
 python3 scripts/check_sanitized.py
 orca plugin validate . --json

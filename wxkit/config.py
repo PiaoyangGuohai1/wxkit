@@ -13,6 +13,7 @@ DEFAULT_WEWE_RSS_URL = "http://127.0.0.1:4000/feeds/all.atom"
 DEFAULT_WEWE_RSS_AUTH_CODE = ""
 DEFAULT_CONNECT_TIMEOUT = 5.0
 DEFAULT_READ_TIMEOUT = 15.0
+DEFAULT_WXCLAW_BOT = ""
 
 
 def default_config_dir() -> Path:
@@ -72,6 +73,7 @@ class WxkitConfig:
     wewe_rss_db_path: Path
     wewe_rss_url: str = DEFAULT_WEWE_RSS_URL
     wewe_rss_auth_code: str = DEFAULT_WEWE_RSS_AUTH_CODE
+    wxclaw_bot: str = DEFAULT_WXCLAW_BOT
     connect_timeout: float = DEFAULT_CONNECT_TIMEOUT
     read_timeout: float = DEFAULT_READ_TIMEOUT
 
@@ -93,6 +95,7 @@ class WxkitConfig:
             "wewe_rss_db_path": str(self.wewe_rss_db_path),
             "wewe_rss_url": self.wewe_rss_url,
             "wewe_rss_auth_configured": bool(self.wewe_rss_auth_code),
+            "wxclaw_bot_configured": bool(self.wxclaw_bot),
             "connect_timeout": self.connect_timeout,
             "read_timeout": self.read_timeout,
             "is_default_archive_dir": self.is_default_archive_dir(),
@@ -115,6 +118,7 @@ def load_config(
     wewe_rss_db_path: str | Path | None = None,
     wewe_rss_url: str | None = None,
     wewe_rss_auth_code: str | None = None,
+    wxclaw_bot: str | None = None,
     connect_timeout: float | None = None,
     read_timeout: float | None = None,
     env: Mapping[str, str] | None = None,
@@ -139,6 +143,7 @@ def load_config(
     # Support both flat keys and optional `[archive]`, `[wewe_rss]`, `[http]` sections
     archive_tbl = toml_data.get("archive") if isinstance(toml_data.get("archive"), dict) else {}
     wewe_tbl = toml_data.get("wewe_rss") if isinstance(toml_data.get("wewe_rss"), dict) else {}
+    wxclaw_tbl = toml_data.get("wxclaw") if isinstance(toml_data.get("wxclaw"), dict) else {}
     http_tbl = toml_data.get("http") if isinstance(toml_data.get("http"), dict) else {}
 
     raw_archive = _pick_str(
@@ -194,6 +199,13 @@ def load_config(
         toml_auth,
         default=DEFAULT_WEWE_RSS_AUTH_CODE,
     )
+    resolved_wxclaw_bot = _pick_str(
+        wxclaw_bot,
+        environ.get("WXKIT_WXCLAW_BOT"),
+        toml_data.get("wxclaw_bot"),
+        wxclaw_tbl.get("bot"),
+        default=DEFAULT_WXCLAW_BOT,
+    )
 
     resolved_connect_timeout = _pick_float(
         connect_timeout,
@@ -218,6 +230,7 @@ def load_config(
         wewe_rss_db_path=resolved_wewe_db,
         wewe_rss_url=resolved_wewe_url,
         wewe_rss_auth_code=resolved_auth,
+        wxclaw_bot=resolved_wxclaw_bot,
         connect_timeout=resolved_connect_timeout,
         read_timeout=resolved_read_timeout,
     )
@@ -241,6 +254,9 @@ def render_starter_config_toml(archive_dir: str = "~/.local/share/wxkit") -> str
             "# Optional local WeWe-RSS Atom/RSS endpoint & auth code for `wxkit sync`.",
             f'wewe_rss_url = "{DEFAULT_WEWE_RSS_URL}"',
             'wewe_rss_auth_code = ""',
+            "",
+            "# Optional wxclaw bot used for WeRead login notifications.",
+            '# wxclaw_bot = "my-bot"',
             "",
             "# HTTP transport timeouts in seconds.",
             f"connect_timeout = {DEFAULT_CONNECT_TIMEOUT}",

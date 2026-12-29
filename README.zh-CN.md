@@ -55,6 +55,18 @@ wxkit doctor
 
 > **国内网络提示**：`wxkit` 运行时无任何第三方包依赖，安装极快；开发测试安装 `pytest` 时若官方 PyPI 较慢，可在命令行显式加 `--index-url https://pypi.tuna.tsinghua.edu.cn/simple`。
 
+### 可选：微信读书协议追更
+
+安装 `wechrss` 可选依赖后可使用 `wechrss-sync`，通过微信读书协议读取关注的公众号，并把新文章归档进同一套 `wxkit` 归档库：
+
+```sh
+uv tool install ".[wechrss]"
+wechrss-sync status
+wechrss-sync pull --precheck
+```
+
+如需在 `wechrss-sync login --notify-wxclaw` 时用 `wxclaw` 汇报登录结果，请在 `~/.config/wxkit/config.toml` 中设置 `wxclaw_bot`。可选实现来自 WeRSS（MIT，见 `wxkit/_wechrss/LICENSE`）。
+
 ### 2. 接入编码 Agent：CLI + 薄 Skill（默认推荐，近零上下文开销）
 
 对于具备终端执行能力的编码 Agent（**Orca**、**Claude Code**、**OpenAI Codex**、**Antigravity** 等），推荐直接安装薄 Skill [`skills/wxkit/SKILL.md`](skills/wxkit/SKILL.md)，按需触发调用 `wxkit` CLI，无需常驻挂载 MCP Schema：
@@ -215,7 +227,7 @@ uv tool uninstall wxkit
 
 ```sh
 python3 -m venv .venv
-.venv/bin/pip install -e ".[dev]"
+.venv/bin/pip install -e ".[dev,wechrss]"
 .venv/bin/pytest -v
 python3 scripts/check_sanitized.py
 orca plugin validate . --json

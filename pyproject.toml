@@ -38,6 +38,12 @@ dependencies = []
 dev = [
     "pytest>=8.0",
 ]
+wechrss = [
+    "requests>=2.32,<3",
+    "beautifulsoup4>=4.12,<5",
+    "qrcode[pil]>=8.0,<9",
+    "python-dotenv>=1.0,<2",
+]
 
 [project.urls]
 Homepage = "https://github.com/PiaoyangGuohai1/wxkit"
@@ -46,6 +52,7 @@ Issues = "https://github.com/PiaoyangGuohai1/wxkit/issues"
 
 [project.scripts]
 wxkit = "wxkit.cli:main"
+wechrss-sync = "wxkit.wechrss:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["wxkit"]

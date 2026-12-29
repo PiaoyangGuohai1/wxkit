@@ -23,7 +23,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install wxkit with test dependencies
-        run: python -m pip install --upgrade pip && python -m pip install -e ".[dev]"
+        run: python -m pip install --upgrade pip && python -m pip install -e ".[dev,wechrss]"
 
       - name: Run sanitization leak guard
         run: python3 scripts/check_sanitized.py

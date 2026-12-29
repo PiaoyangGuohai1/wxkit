@@ -86,6 +86,7 @@ def test_four_layer_config_precedence(tmp_path: Path, monkeypatch: pytest.Monkey
         "WXKIT_DB_PATH",
         "WXKIT_WEWE_RSS_URL",
         "WXKIT_WEWE_RSS_AUTH_CODE",
+        "WXKIT_WXCLAW_BOT",
     ):
         monkeypatch.delenv(k, raising=False)
 
@@ -97,6 +98,7 @@ def test_four_layer_config_precedence(tmp_path: Path, monkeypatch: pytest.Monkey
     assert cfg_default.db_path == (fake_home / ".local" / "share" / "wxkit" / "data" / "wxkit_fts.db").resolve()
     assert cfg_default.wewe_rss_url == "http://127.0.0.1:4000/feeds/all.atom"
     assert cfg_default.wewe_rss_auth_code == ""
+    assert cfg_default.wxclaw_bot == ""
     assert cfg_default.is_default_archive_dir() is True
 
     # Layer 3: User TOML file
@@ -109,6 +111,7 @@ def test_four_layer_config_precedence(tmp_path: Path, monkeypatch: pytest.Monkey
                 'db_path = "~/vault/index/fts.db"',
                 'wewe_rss_url = "http://127.0.0.1:4500/feeds/all.atom"',
                 'wewe_rss_auth_code = "toml-token"',
+                'wxclaw_bot = "toml-bot"',
                 "connect_timeout = 3.5",
                 "read_timeout = 9.0",
             ]
@@ -121,6 +124,7 @@ def test_four_layer_config_precedence(tmp_path: Path, monkeypatch: pytest.Monkey
     assert cfg_toml.db_path == (fake_home / "vault" / "index" / "fts.db").resolve()
     assert cfg_toml.wewe_rss_url == "http://127.0.0.1:4500/feeds/all.atom"
     assert cfg_toml.wewe_rss_auth_code == "toml-token"
+    assert cfg_toml.wxclaw_bot == "toml-bot"
     assert cfg_toml.connect_timeout == 3.5
     assert cfg_toml.read_timeout == 9.0
     assert cfg_toml.is_default_archive_dir() is False
@@ -135,6 +139,7 @@ def test_four_layer_config_precedence(tmp_path: Path, monkeypatch: pytest.Monkey
     monkeypatch.setenv("WXKIT_DB_PATH", str(env_db))
     monkeypatch.setenv("WXKIT_WEWE_RSS_URL", "http://127.0.0.1:4999/feeds/all.atom")
     monkeypatch.setenv("WXKIT_WEWE_RSS_AUTH_CODE", "env-token")
+    monkeypatch.setenv("WXKIT_WXCLAW_BOT", "env-bot")
 
     cfg_env = load_config()
     assert cfg_env.config_path == alt_cfg.resolve()
@@ -142,6 +147,7 @@ def test_four_layer_config_precedence(tmp_path: Path, monkeypatch: pytest.Monkey
     assert cfg_env.db_path == env_db.resolve()
     assert cfg_env.wewe_rss_url == "http://127.0.0.1:4999/feeds/all.atom"
     assert cfg_env.wewe_rss_auth_code == "env-token"
+    assert cfg_env.wxclaw_bot == "env-bot"
 
     # Layer 1: Explicit CLI / caller arguments override env & TOML
     cli_archive = tmp_path / "cli_archive"
@@ -151,11 +157,13 @@ def test_four_layer_config_precedence(tmp_path: Path, monkeypatch: pytest.Monkey
         db_path=cli_db,
         wewe_rss_url="http://127.0.0.1:5000/rss",
         wewe_rss_auth_code="",
+        wxclaw_bot="cli-bot",
     )
     assert cfg_cli.archive_dir == cli_archive.resolve()
     assert cfg_cli.db_path == cli_db.resolve()
     assert cfg_cli.wewe_rss_url == "http://127.0.0.1:5000/rss"
     assert cfg_cli.wewe_rss_auth_code == ""
+    assert cfg_cli.wxclaw_bot == "cli-bot"
 
 
 def test_http_session_keepalive_gzip_and_captcha_redirect_shortcircuit() -> None:
