@@ -1040,3 +1040,55 @@ def test_search_permanent_flag_and_multi_source_content_indexing(
         doc_txt = (REPO_ROOT / doc_name).read_text(encoding="utf-8")
         for companion in ("wxkit", "xhskit", "wxshare", "wxclaw", "xhskit ocr"):
             assert companion in doc_txt
+
+
+def test_same_url_multiple_markdown_files_are_both_indexed(tmp_path: Path) -> None:
+    """Two distinct local Markdown files sharing the same source URL must not overwrite each other."""
+    sph_dir = tmp_path / "content" / "视频号收藏"
+    sph_dir.mkdir(parents=True)
+    shared_url = "https://weixin.qq.com/sph/A7pJ5nCva6"
+
+    raw_doc = "\n".join(
+        [
+            "---",
+            'title: "2026生物计算大会原稿"',
+            'account: "视频号收藏"',
+            'date: "2026-12-09"',
+            f'url: "{shared_url}"',
+            "---",
+            "",
+            "原始语音转写正文，包含基线数据。",
+        ]
+    )
+    deep_doc = "\n".join(
+        [
+            "---",
+            'title: "2026生物计算大会深度精读"',
+            'account: "视频号收藏"',
+            'date: "2026-12-09"',
+            f'url: "{shared_url}"',
+            "---",
+            "",
+            "深度干货精读派生稿，包含方法拆解。",
+        ]
+    )
+    p1 = sph_dir / "2026-12-09-2026生物计算大会.md"
+    p2 = sph_dir / "2026-12-09-2026生物计算大会-深度干货精读.md"
+    p1.write_text(raw_doc, encoding="utf-8")
+
+    store = ArchiveStore(tmp_path)
+    idx1 = store.rebuild_index(full=True)
+    assert idx1["total_indexed"] == 1
+
+    # Incremental add of a second file sharing the same URL must keep both
+    p2.write_text(deep_doc, encoding="utf-8")
+    idx2 = store.rebuild_index(full=False)
+    assert idx2["markdown_files"] == 2
+    assert idx2["total_indexed"] == 2
+
+    # Full rebuild must also keep both
+    idx3 = store.rebuild_index(full=True)
+    assert idx3["markdown_files"] == 2
+    assert idx3["total_indexed"] == 2
+    assert store.query("基线数据", account="视频号收藏")["count"] == 1
+    assert store.query("方法拆解", account="视频号收藏")["count"] == 1

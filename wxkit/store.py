@@ -367,11 +367,26 @@ class ArchiveStore:
                 }
 
             # Parse only new/modified Markdown files before entering write transaction
+            claimed_doc_ids: dict[str, str] = {
+                str(r["doc_id"]): str(r["file_path"])
+                for r in existing_md_rows
+                if str(r["file_path"]) in unchanged_paths
+            }
             parsed_updates: list[dict[str, Any]] = []
             for fp in changed_paths:
                 md_path, mt, sz = disk_md[fp]
                 parsed = parse_markdown_file(md_path, content_root=self.content_dir)
-                doc_id = self._compute_doc_id(parsed["url"], md_path)
+                base_id = self._compute_doc_id(parsed["url"], md_path)
+                doc_id = base_id
+                if doc_id in claimed_doc_ids and claimed_doc_ids[doc_id] != fp:
+                    root_resolved = self.root.resolve()
+                    rel_or_abs = (
+                        md_path.relative_to(root_resolved)
+                        if md_path.is_relative_to(root_resolved)
+                        else md_path
+                    )
+                    doc_id = f"{base_id}#md:{rel_or_abs}"
+                claimed_doc_ids[doc_id] = fp
                 parsed_updates.append(
                     {
                         "doc_id": doc_id,
@@ -407,9 +422,10 @@ class ArchiveStore:
                         prior_rows = conn.execute(
                             """
                             SELECT doc_id FROM articles
-                            WHERE doc_id = ? OR file_path = ? OR (account = ? AND date = ? AND title = ?)
+                            WHERE file_path = ?
+                               OR (file_path = '' AND (doc_id = ? OR (account = ? AND date = ? AND title = ?)))
                             """,
-                            (rec["doc_id"], rec["file_path"], rec["account"], rec["date"], rec["title"]),
+                            (rec["file_path"], rec["doc_id"], rec["account"], rec["date"], rec["title"]),
                         ).fetchall()
                         for pr in prior_rows:
                             pid = str(pr["doc_id"])
@@ -417,9 +433,7 @@ class ArchiveStore:
                             conn.execute("DELETE FROM articles_fts WHERE doc_id = ?", (pid,))
 
                 if parsed_updates:
-                    # Deduplicate in case two changed files share the same canonical URL
-                    dedup_updates = {r["doc_id"]: r for r in parsed_updates}
-                    upd_list = list(dedup_updates.values())
+                    upd_list = parsed_updates
                     conn.executemany(
                         """
                         INSERT INTO articles(
