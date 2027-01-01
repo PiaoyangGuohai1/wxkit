@@ -1092,3 +1092,37 @@ def test_same_url_multiple_markdown_files_are_both_indexed(tmp_path: Path) -> No
     assert idx3["total_indexed"] == 2
     assert store.query("基线数据", account="视频号收藏")["count"] == 1
     assert store.query("方法拆解", account="视频号收藏")["count"] == 1
+
+
+def test_fetch_emits_structured_error_codes_and_retryable() -> None:
+    import urllib.error
+
+    from wxkit.fetch import fetch_article
+
+    bad = fetch_article("https://example.com/not-wechat")
+    assert bad["ok"] is False and bad["error_code"] == "invalid_url" and bad["retryable"] is False
+
+    def raise_429(url: str, timeout: int = 15) -> tuple[str, str]:
+        raise urllib.error.HTTPError(url, 429, "Too Many Requests", {}, None)
+
+    rate = fetch_article("https://mp.weixin.qq.com/s/test429", http_getter=raise_429)
+    assert rate["ok"] is False and rate["error_code"] == "rate_limited" and rate["retryable"] is False
+
+    def raise_timeout(url: str, timeout: int = 15) -> tuple[str, str]:
+        raise TimeoutError("timed out")
+
+    to = fetch_article("https://mp.weixin.qq.com/s/testto", http_getter=raise_timeout)
+    assert to["ok"] is False and to["error_code"] == "timeout" and to["retryable"] is True
+
+    cap = fetch_article(
+        "https://mp.weixin.qq.com/s/testcap",
+        http_getter=lambda u, t=15: (u, "<html><body>环境异常，完成验证后即可继续访问</body></html>"),
+    )
+    assert cap["ok"] is False and cap["captcha_blocked"] is True
+    assert cap["error_code"] == "challenge_blocked" and cap["retryable"] is False
+
+    deleted = fetch_article(
+        "https://mp.weixin.qq.com/s/testdel",
+        http_getter=lambda u, t=15: (u, "<html><body>该内容已被发布者删除</body></html>"),
+    )
+    assert deleted["ok"] is False and deleted["error_code"] == "not_found" and deleted["retryable"] is False

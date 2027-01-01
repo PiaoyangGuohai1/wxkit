@@ -152,6 +152,20 @@ def _download_article_images(
     return url_map, saved_paths
 
 
+def _classify_http_error(exc: Exception) -> tuple[str, bool]:
+    if isinstance(exc, urllib.error.HTTPError):
+        if exc.code == 429:
+            return "rate_limited", False
+        if exc.code == 403:
+            return "challenge_blocked", False
+        if exc.code in {404, 410}:
+            return "not_found", False
+        return "http_error", exc.code >= 500
+    if isinstance(exc, TimeoutError) or "timed out" in str(exc).lower():
+        return "timeout", True
+    return "network_error", True
+
+
 def fetch_article(
     url: str,
     *,
@@ -169,6 +183,8 @@ def fetch_article(
     if not norm_url or "mp.weixin.qq.com" not in parsed_u.netloc.lower():
         return {
             "ok": False,
+            "error_code": "invalid_url",
+            "retryable": False,
             "url": norm_url,
             "error": "Expected a valid mp.weixin.qq.com article URL.",
         }
@@ -187,8 +203,11 @@ def fetch_article(
     try:
         final_url, html_text = getter(norm_url, int(cfg.read_timeout))
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        err_code, retryable = _classify_http_error(exc)
         return {
             "ok": False,
+            "error_code": err_code,
+            "retryable": retryable,
             "url": norm_url,
             "error": f"HTTP fetch failed: {exc}",
         }
@@ -202,8 +221,11 @@ def fetch_article(
             final_url2, html_text2 = getter(mig_url, int(cfg.read_timeout))
             parsed = parse_wechat_html(html_text2, url=final_url2 or mig_url)
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            err_code, retryable = _classify_http_error(exc)
             return {
                 "ok": False,
+                "error_code": err_code,
+                "retryable": retryable,
                 "url": mig_url,
                 "error": f"Migrated article fetch failed: {exc}",
             }

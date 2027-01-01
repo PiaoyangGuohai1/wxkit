@@ -545,6 +545,8 @@ def parse_wechat_html(raw_html: str, url: str = "") -> dict[str, Any]:
         return {
             "ok": False,
             "captcha_blocked": True,
+            "error_code": "challenge_blocked",
+            "retryable": False,
             "url": norm_url,
             "error": "WeChat verification/CAPTCHA gate encountered; refusing to bypass.",
         }
@@ -557,6 +559,8 @@ def parse_wechat_html(raw_html: str, url: str = "") -> dict[str, Any]:
             return {
                 "ok": False,
                 "captcha_blocked": False,
+                "error_code": "account_migrated",
+                "retryable": False,
                 "migrated_to": clean_wechat_url(m_mig.group(1).strip()),
                 "url": norm_url,
                 "error": "Account migrated",
@@ -564,6 +568,8 @@ def parse_wechat_html(raw_html: str, url: str = "") -> dict[str, Any]:
         return {
             "ok": False,
             "captcha_blocked": False,
+            "error_code": "not_found",
+            "retryable": False,
             "url": norm_url,
             "error": "Official Account has migrated without providing a target article URL.",
         }
@@ -575,6 +581,8 @@ def parse_wechat_html(raw_html: str, url: str = "") -> dict[str, Any]:
                 return {
                     "ok": False,
                     "captcha_blocked": False,
+                    "error_code": "not_found",
+                    "retryable": False,
                     "url": norm_url,
                     "error": f"Article unavailable: {mk}",
                 }
@@ -630,6 +638,8 @@ def parse_wechat_html(raw_html: str, url: str = "") -> dict[str, Any]:
         return {
             "ok": False,
             "captcha_blocked": False,
+            "error_code": "content_unavailable",
+            "retryable": False,
             "url": norm_url,
             "error": "Could not extract WeChat article title or body (URL may be expired or require WeChat client).",
         }
